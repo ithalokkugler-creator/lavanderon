@@ -16,9 +16,7 @@ Future<void> acoesMaquina(BuildContext context, WidgetRef ref, Maquina m) {
   final repo = ref.read(lavanderonRepositoryProvider);
   final agora = repo.agoraAtual;
   final v = visualMaquina(m, agora);
-  return showModalBottomSheet<void>(
-    context: context,
-    builder: (c) => SafeArea(
+  return abrirFolha<void>(context, (c) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -390,9 +388,7 @@ class _AgendaSindicoState extends ConsumerState<AgendaSindicoTela> {
 
   void _detalhe(BuildContext context, Reserva r) {
     final repo = ref.read(lavanderonRepositoryProvider);
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (c) => SafeArea(
+    abrirFolha<void>(context, (c) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [

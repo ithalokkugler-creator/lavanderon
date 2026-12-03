@@ -170,9 +170,7 @@ Future<Maquina?> escolherMaquinaLivre(BuildContext context, WidgetRef ref, TipoM
       ? [...maquinasLivresAgora(todas, TipoMaquina.lavadora), ...maquinasLivresAgora(todas, TipoMaquina.secadora)]
       : maquinasLivresAgora(todas, tipo);
   if (!context.mounted) return null;
-  return showModalBottomSheet<Maquina>(
-    context: context,
-    builder: (c) => SafeArea(
+  return abrirFolha<Maquina>(context, (c) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -257,9 +255,7 @@ Future<Maquina?> escolherAlternativa(BuildContext context, WidgetRef ref, Reserv
   final repo = ref.read(lavanderonRepositoryProvider);
   final lista = await repo.alternativas(tipo: r.tipo, inicio: r.inicio, excetoMaquinaId: r.maquinaId);
   if (!context.mounted) return null;
-  return showModalBottomSheet<Maquina>(
-    context: context,
-    builder: (c) => SafeArea(
+  return abrirFolha<Maquina>(context, (c) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -306,9 +302,7 @@ Future<bool> fluxoTrocar(BuildContext context, WidgetRef ref, Reserva r, Context
 
 /// Seção 6.7: cheguei e a máquina reservada estava ocupada.
 Future<bool> fluxoMaquinaOcupada(BuildContext context, WidgetRef ref, Reserva r, ContextoAcao ctx) async {
-  final escolha = await showModalBottomSheet<String>(
-    context: context,
-    builder: (c) => SafeArea(
+  final escolha = await abrirFolha<String>(context, (c) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -384,9 +378,7 @@ class _OpcaoGrande extends StatelessWidget {
 }
 
 /// Menu "Relatar": problema em máquina, na lavanderia, roupa na máquina, minha roupa foi retirada.
-Future<void> abrirRelatar(BuildContext context, {String? maquinaId}) => showModalBottomSheet<void>(
-      context: context,
-      builder: (c) {
+Future<void> abrirRelatar(BuildContext context, {String? maquinaId}) => abrirFolha<void>(context, (c) {
         void ir(Widget p) {
           Navigator.pop(c);
           Navigator.of(context).push(MaterialPageRoute(builder: (_) => p));

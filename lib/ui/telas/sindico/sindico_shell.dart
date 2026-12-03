@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,7 +41,31 @@ class ShellSindico extends ConsumerWidget {
     final abertas = (ref.watch(ocorrenciasProvider).value ?? const <Ocorrencia>[]).where((o) => o.status == StatusOcorrencia.aberta).length;
     final nome = ref.watch(sessaoProvider).adminNome ?? 'Síndico';
 
-    Widget menu({bool fecharAoTocar = false}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    // Em telas baixas (celular deitado, teclado aberto) o menu rola em vez de estourar.
+    Widget menu({bool fecharAoTocar = false}) => LayoutBuilder(
+        builder: (context, c) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: c.maxHeight),
+                child: IntrinsicHeight(child: _conteudoMenu(context, ref, nome, abertas, fecharAoTocar)),
+              ),
+            ));
+
+    if (largo) {
+      return Scaffold(
+        body: Row(children: [
+          Container(width: 256, decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: Cores.borda))), child: SafeArea(child: menu())),
+          Expanded(child: child),
+        ]),
+      );
+    }
+    return Scaffold(
+      drawer: Drawer(backgroundColor: Colors.white, child: SafeArea(child: menu(fecharAoTocar: true))),
+      body: child,
+    );
+  }
+
+  Widget _conteudoMenu(BuildContext context, WidgetRef ref, String nome, int abertas, bool fecharAoTocar) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Padding(padding: EdgeInsets.fromLTRB(22, 24, 22, 4), child: LogoLavanderon(altura: 24)),
           const Padding(
             padding: EdgeInsets.fromLTRB(22, 0, 22, 18),
@@ -85,20 +111,6 @@ class ShellSindico extends ConsumerWidget {
             ),
           ),
         ]);
-
-    if (largo) {
-      return Scaffold(
-        body: Row(children: [
-          Container(width: 256, decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: Cores.borda))), child: SafeArea(child: menu())),
-          Expanded(child: child),
-        ]),
-      );
-    }
-    return Scaffold(
-      drawer: Drawer(backgroundColor: Colors.white, child: SafeArea(child: menu(fecharAoTocar: true))),
-      body: child,
-    );
-  }
 }
 
 /// Página padrão da área do síndico.
@@ -112,20 +124,46 @@ class PaginaSindico extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final largo = MediaQuery.sizeOf(context).width >= Medidas.breakDesktop;
+    final estiloSub = const TextStyle(fontSize: 13, color: Cores.textoSuave, fontWeight: FontWeight.w600);
+    // O menu (gaveta) é do Scaffold da ShellSindico, acima deste.
+    final shell = context.findAncestorStateOfType<ScaffoldState>();
+    if (!largo) {
+      // Celular: título enxuto na barra; subtítulo e ações descem para o conteúdo.
+      return Scaffold(
+        floatingActionButton: fab,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          titleSpacing: 0,
+          leading: shell != null && shell.hasDrawer
+              ? IconButton(tooltip: 'Menu', icon: const Icon(Icons.menu_rounded), onPressed: shell.openDrawer)
+              : null,
+          title: Text(titulo, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleLarge),
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+          children: [
+            if (subtitulo != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(subtitulo!, style: estiloSub)),
+            if (acoes != null && acoes!.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(bottom: 12), child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: acoes!)),
+            ...filhos,
+          ],
+        ),
+      );
+    }
     return Scaffold(
       floatingActionButton: fab,
       appBar: AppBar(
-        automaticallyImplyLeading: !largo,
+        automaticallyImplyLeading: false,
         toolbarHeight: 76,
-        titleSpacing: largo ? 32 : 0,
+        titleSpacing: 32,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(titulo, style: Theme.of(context).textTheme.headlineSmall),
-          if (subtitulo != null) Text(subtitulo!, style: const TextStyle(fontSize: 13, color: Cores.textoSuave, fontWeight: FontWeight.w600)),
+          if (subtitulo != null) Text(subtitulo!, style: estiloSub),
         ]),
         actions: [...?acoes, const SizedBox(width: 16)],
       ),
       body: ListView(
-        padding: EdgeInsets.fromLTRB(largo ? 32 : 16, 4, largo ? 32 : 16, 96),
+        padding: const EdgeInsets.fromLTRB(32, 4, 32, 96),
         children: [ConteudoLimitado(largura: 1320, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: filhos))],
       ),
     );
@@ -139,19 +177,22 @@ class Kpi extends StatelessWidget {
   final IconData icone;
   final Color cor;
   @override
-  Widget build(BuildContext context) => CartaoBase(
-        child: Row(children: [
-          Container(width: 46, height: 46, decoration: BoxDecoration(color: Cores.fundoDe(cor), borderRadius: BorderRadius.circular(14)), child: Icon(icone, color: cor)),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(valor, style: Theme.of(context).textTheme.headlineSmall?.copyWith(height: 1.1)),
-              Text(rotulo, style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700, fontSize: 13)),
-              if (sub != null) Text(sub!, style: TextStyle(color: cor, fontWeight: FontWeight.w800, fontSize: 12)),
-            ]),
-          ),
-        ]),
-      );
+  Widget build(BuildContext context) {
+    final icone_ = Container(width: 46, height: 46, decoration: BoxDecoration(color: Cores.fundoDe(cor), borderRadius: BorderRadius.circular(14)), child: Icon(icone, color: cor));
+    final textos = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(valor, style: Theme.of(context).textTheme.headlineSmall?.copyWith(height: 1.1)),
+      Text(rotulo, style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700, fontSize: 13)),
+      if (sub != null) Text(sub!, style: TextStyle(color: cor, fontWeight: FontWeight.w800, fontSize: 12)),
+    ]);
+    return CartaoBase(
+      child: LayoutBuilder(
+        // Estreito (2 colunas no celular): ícone em cima do número.
+        builder: (context, c) => c.maxWidth < 200
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [icone_, const SizedBox(height: 10), textos])
+            : Row(children: [icone_, const SizedBox(width: 14), Expanded(child: textos)]),
+      ),
+    );
+  }
 }
 
 /// Linha de colunas responsiva.
@@ -161,7 +202,9 @@ class LinhaResponsiva extends StatelessWidget {
   final double minLargura, espaco;
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
-        final cols = (c.maxWidth / minLargura).floor().clamp(1, filhos.length);
+        // No celular, no mínimo 2 colunas (os cartões se compactam sozinhos).
+        final minimo = c.maxWidth >= 300 && minLargura <= 230 && filhos.length >= 2 ? 2 : 1;
+        final cols = (c.maxWidth / minLargura).floor().clamp(minimo, math.max(minimo, filhos.length));
         final w = (c.maxWidth - (cols - 1) * espaco) / cols;
         return Wrap(spacing: espaco, runSpacing: espaco, children: [for (final f in filhos) SizedBox(width: w, child: f)]);
       });
@@ -258,23 +301,28 @@ class InterruptorLavanderia extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final aberta = fechamento == null;
     final cor = aberta ? Cores.livre : Cores.indisponivel;
+    final textos = Row(children: [
+      Icon(aberta ? Icons.lock_open_rounded : Icons.lock_rounded, color: cor, size: 32),
+      const SizedBox(width: 14),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(aberta ? 'Lavanderia aberta · 24 h' : 'Lavanderia fechada', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: cor)),
+          Text(aberta ? 'Feche para manutenção, limpeza ou emergência. Os moradores afetados são avisados.' : fechamento!.motivo, style: const TextStyle(fontWeight: FontWeight.w600)),
+        ]),
+      ),
+    ]);
+    final botao = aberta
+        ? FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Cores.indisponivel), onPressed: () => _fechar(context, ref), icon: const Icon(Icons.lock_rounded), label: const Text('Fechar a lavanderia'))
+        : BotaoAcao(rotulo: 'Reabrir', icone: Icons.lock_open_rounded, expandir: false, cor: Cores.livre, sucesso: 'Lavanderia reaberta.', onPressed: () => ref.read(lavanderonRepositoryProvider).reabrirLavanderia());
     return CartaoBase(
       corBorda: cor.withValues(alpha: 0.4),
       cor: Cores.fundoDe(cor),
-      child: Row(children: [
-        Icon(aberta ? Icons.lock_open_rounded : Icons.lock_rounded, color: cor, size: 32),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(aberta ? 'Lavanderia aberta · 24 h' : 'Lavanderia fechada', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: cor)),
-            Text(aberta ? 'Feche para manutenção, limpeza ou emergência. Os moradores afetados são avisados.' : fechamento!.motivo, style: const TextStyle(fontWeight: FontWeight.w600)),
-          ]),
-        ),
-        const SizedBox(width: 12),
-        aberta
-            ? FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Cores.indisponivel), onPressed: () => _fechar(context, ref), icon: const Icon(Icons.lock_rounded), label: const Text('Fechar'))
-            : BotaoAcao(rotulo: 'Reabrir', icone: Icons.lock_open_rounded, expandir: false, cor: Cores.livre, sucesso: 'Lavanderia reaberta.', onPressed: () => ref.read(lavanderonRepositoryProvider).reabrirLavanderia()),
-      ]),
+      child: LayoutBuilder(
+        builder: (context, c) => c.maxWidth < 520
+            // Celular: botão embaixo, na largura toda.
+            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [textos, const SizedBox(height: 12), botao])
+            : Row(children: [Expanded(child: textos), const SizedBox(width: 12), botao]),
+      ),
     );
   }
 

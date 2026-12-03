@@ -297,6 +297,7 @@ class _Conteudo extends StatelessWidget {
       CartaoBase(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Apartamentos que mais usam', style: Theme.of(context).textTheme.titleMedium),
+          const Text('Reservas em 30 dias', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
           const SizedBox(height: 10),
           for (final (i, (apto, n, ns)) in e.topAptos.take(8).indexed)
             Padding(
@@ -311,8 +312,13 @@ class _Conteudo extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                SizedBox(width: 90, child: Text('$n reservas', textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700))),
-                SizedBox(width: 100, child: Text(ns == 0 ? '' : '$ns faltas', textAlign: TextAlign.right, style: const TextStyle(color: Cores.problema, fontWeight: FontWeight.w800))),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: '$n', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    if (ns > 0) TextSpan(text: ' · $ns ${ns == 1 ? 'falta' : 'faltas'}', style: const TextStyle(color: Cores.problema, fontWeight: FontWeight.w800)),
+                  ]),
+                  textAlign: TextAlign.right,
+                ),
               ]),
             ),
         ]),
@@ -406,9 +412,10 @@ class ConfigSindicoTela extends ConsumerWidget {
             for (final (k, v) in itens)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(children: [
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(child: Text(k, style: const TextStyle(fontWeight: FontWeight.w600))),
-                  Text(v, style: const TextStyle(fontWeight: FontWeight.w900, color: Cores.marca)),
+                  const SizedBox(width: 12),
+                  Flexible(child: Text(v, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w900, color: Cores.marca))),
                 ]),
               ),
           ]),

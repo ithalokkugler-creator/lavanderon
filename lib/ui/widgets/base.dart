@@ -199,6 +199,15 @@ class _BotaoAcaoState extends State<BotaoAcao> {
   }
 }
 
+/// Folha inferior que cresce até o tamanho do conteúdo (quase a tela toda,
+/// se preciso) e rola quando não cabe — no celular nada fica cortado.
+Future<T?> abrirFolha<T>(BuildContext context, WidgetBuilder builder) => showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (c) => SingleChildScrollView(child: builder(c)),
+    );
+
 void mostrarSucesso(BuildContext context, String msg) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
