@@ -1,16 +1,19 @@
-# Camada Firebase (futura)
+# Fundação Firebase local e plano do repositório
 
-Hoje o app roda 100% em memória com `DemoLavanderonRepository`
-(`lib/data/demo/`). Esta pasta existe para a futura
-`FirebaseLavanderonRepository`, que implementa **a mesma interface**
-(`lib/domain/lavanderon_repository.dart`) sem que a UI mude uma linha.
+A demo padrão usa `DemoLavanderonRepository` e dados em memória. A fundação
+Firebase local em [`lib/local`](../../local/) já oferece um painel separado,
+com login, agenda, reservas, operação, conteúdo e tablet nos emuladores. As instruções de execução estão
+no [README principal](../../../README.md#firebase-local).
 
-Não há código nem dependências Firebase neste momento.
+A implementação local é experimental e usa somente emuladores; não configure
+credenciais reais nem use esses dados fora do projeto fictício. Esta pasta permanece reservada para a futura `FirebaseLavanderonRepository`,
+que implementará o contrato de reservas. As etapas e o mapeamento abaixo
+servem de plano para essa implementação; não descrevem uma integração em produção.
 
 ## Como trocar
 
-1. Adicionar `firebase_core`, `cloud_firestore`, `cloud_functions` e
-   `firebase_auth` ao `pubspec.yaml` e gerar `firebase_options.dart`.
+1. Gerar `firebase_options.dart` para os ambientes na nuvem. As dependências
+   Firebase para Auth, Firestore e Functions já estão no `pubspec.yaml`.
 2. Criar `lib/data/firebase/firebase_lavanderon_repository.dart` com
    `class FirebaseLavanderonRepository implements LavanderonRepository`.
 3. Em `lib/app/providers.dart`, trocar o corpo de

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/app_nuvem.dart';
 import '../../app/router.dart';
 import '../dominio.dart';
 import '../estado.dart';
@@ -48,8 +49,9 @@ class _DemoOverlayState extends ConsumerState<DemoOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final modo = ref.watch(modoTelaProvider);
-    final aberto = ref.watch(painelDemoProvider);
+    // Na versão real (nuvem) não há painel de demonstração nem moldura.
+    final modo = modoNuvem ? ModoTela.livre : ref.watch(modoTelaProvider);
+    final aberto = !modoNuvem && ref.watch(painelDemoProvider);
     final mq = MediaQuery.of(context);
     final grande = mq.size.width >= 900;
 
@@ -108,7 +110,8 @@ class _DemoOverlayState extends ConsumerState<DemoOverlay> {
             child: _PainelDemo(grande: grande, largura: (mq.size.width - (mq.size.width < 500 ? 52 : 70)).clamp(240.0, 360.0)),
           ),
         // Aba vertical na borda direita: não cobre botões das telas.
-        Positioned(right: 0, top: 0, bottom: 0, child: Center(child: _BotaoDemo(aberto: aberto))),
+        if (!modoNuvem)
+          Positioned(right: 0, top: 0, bottom: 0, child: Center(child: _BotaoDemo(aberto: aberto))),
       ]),
     );
   }

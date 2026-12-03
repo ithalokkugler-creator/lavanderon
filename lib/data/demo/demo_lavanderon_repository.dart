@@ -95,21 +95,48 @@ class DemoLavanderonRepository implements LavanderonRepository {
 
   /// Roda a rotina de cada minuto simulado ainda não processado.
   bool _processar() {
-    final alvo = _e.relogio.agora();
+    final alvo = _e.relogio.alvoTick();
+    final escopoAnterior = _e.escopoId;
     var mudou = false;
     while (true) {
       final prox = _e.ultimoTick.add(const Duration(minutes: 1));
       if (prox.isAfter(alvo)) break;
       _e.ultimoTick = prox;
       _e.agoraForcado = prox;
+      if (idsDeterministicos) {
+        _e.escopoId = 't${prox.millisecondsSinceEpoch ~/ 60000}';
+      }
       try {
         if (_tick.executar()) mudou = true;
         if (prox.minute == 0) mudou = true;
       } finally {
         _e.agoraForcado = null;
+        if (idsDeterministicos) _e.escopoId = escopoAnterior;
       }
     }
     return mudou;
+  }
+
+  // ------------------------------------------- Ganchos da versão em nuvem
+
+  /// Ids por escopo (ação/minuto) em vez de um contador global.
+  bool idsDeterministicos = false;
+
+  /// Escopo dos ids da próxima ação reprocessada (ex.: "q12").
+  set escopoAcao(String? v) => _e.escopoId = v;
+  set moradorAtualId(String? id) => _e.moradorAtualId = id;
+  set silenciarAvisos(bool v) => _e.silenciarAvisos = v;
+  set pausarNotificacoes(bool v) => _e.pausarNotificacoes = v;
+  bool get pausarNotificacoesAtivo => _e.pausarNotificacoes;
+  DateTime get ultimoTick => _e.ultimoTick;
+  Morador? moradorPorId(String id) =>
+      _e.moradores.firstWhereOrNull((m) => m.id == id);
+
+  /// Força todos os streams a recalcular.
+  void notificarTudo() {
+    _assinatura = _d.assinatura();
+    _e.notificar();
+    if (!_e.segundos.isClosed) _e.segundos.add(null);
   }
 
   void _pulso() {

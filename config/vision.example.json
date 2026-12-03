@@ -1,0 +1,40 @@
+{
+  "administradores": [{ "nome": "Síndico de teste", "email": "sindico@vision.test" }],
+  "apartamentos": [
+    {
+      "numero": "105",
+      "acesso": "ativo",
+      "piloto": true,
+      "codigo": "518294",
+      "moradores": [{ "nomeAcesso": "Ana" }]
+    },
+    {
+      "numero": "302",
+      "acesso": "ativo",
+      "piloto": true,
+      "codigo": "873194",
+      "moradores": [{ "nomeAcesso": "Maria" }]
+    },
+    { "numero": "508", "acesso": "suspenso", "piloto": false, "moradores": [] }
+  ],
+  "maquinas": [
+    { "id": "lav1", "nome": "Lavadora 1", "tipo": "lavadora", "cicloMin": 45 },
+    { "id": "lav2", "nome": "Lavadora 2", "tipo": "lavadora", "cicloMin": 45 },
+    { "id": "lav3", "nome": "Lavadora 3", "tipo": "lavadora", "cicloMin": 45 },
+    { "id": "lav4", "nome": "Lavadora 4", "tipo": "lavadora", "cicloMin": 45 },
+    { "id": "lav5", "nome": "Lavadora 5", "tipo": "lavadora", "cicloMin": 45 },
+    { "id": "lav6", "nome": "Lavadora 6", "tipo": "lavadora", "cicloMin": 45 },
+    { "id": "sec1", "nome": "Secadora 1", "tipo": "secadora", "cicloMin": 60 },
+    { "id": "sec2", "nome": "Secadora 2", "tipo": "secadora", "cicloMin": 60 },
+    { "id": "sec3", "nome": "Secadora 3", "tipo": "secadora", "cicloMin": 60 },
+    { "id": "sec4", "nome": "Secadora 4", "tipo": "secadora", "cicloMin": 60 },
+    { "id": "sec5", "nome": "Secadora 5", "tipo": "secadora", "cicloMin": 60 },
+    { "id": "sec6", "nome": "Secadora 6", "tipo": "secadora", "cicloMin": 60 }
+  ],
+  "regras": {
+    "antecedenciaDias": 7,
+    "lavagensDia": 2,
+    "secagensDia": 2,
+    "futurasMax": 6
+  }
+}

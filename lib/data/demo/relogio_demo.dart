@@ -22,6 +22,10 @@ class RelogioDemo {
   DateTime agora() =>
       inicio.add(_agoraReal().difference(_realNoInicio) + _deslocamento);
 
+  /// Até onde a rotina por minuto pode avançar (a nuvem segura uns segundos
+  /// para que ações vindas de outros aparelhos cheguem antes).
+  DateTime alvoTick() => agora();
+
   void avancar(Duration d) => _deslocamento += d;
 
   /// Volta ao início (18:40 de "hoje" original).

@@ -44,3 +44,16 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 .claude/
+
+# Firebase local
+functions/node_modules/
+functions/lib/
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# Configuração e dados de cada instalação do Vision
+config/*.local.json
+functions/.env
+functions/.env.*

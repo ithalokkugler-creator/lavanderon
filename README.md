@@ -1,11 +1,9 @@
 # Lavanderon
 
-Demonstração (front-end apenas) do sistema de reserva da lavanderia do
-Condomínio Vision. Feito em Flutter Web, em português do Brasil.
-
-Não há servidor: tudo roda em memória, no navegador, com dados fictícios. A
-arquitetura separa a interface dos dados para que, depois, uma implementação
-com Firebase substitua a camada de demonstração sem mexer nas telas.
+Demonstração do sistema de reserva da lavanderia do Condomínio Vision, feita
+em Flutter Web e português do Brasil. Por padrão, a aplicação roda em memória
+no navegador com dados fictícios. Há também uma fundação Firebase local para
+experimentar login, agenda e reservas usando emuladores.
 
 ## O que a demo mostra
 
@@ -42,6 +40,138 @@ flutter pub get
 flutter run -d chrome
 ```
 
+### Firebase local
+
+Esta opção experimental usa somente os emuladores Firebase com o projeto
+`demo-lavanderon`. O modo padrão acima continua usando a demo em memória.
+São necessários Flutter com suporte web, Node.js 22 e Firebase CLI (`firebase`).
+Para a Firebase CLI 15.x, use Java 21 ou superior para o Firestore Emulator.
+Os comandos abaixo usam PowerShell e partem da raiz do projeto.
+
+Se o Java não estiver disponível e o Android Studio estiver instalado no caminho
+padrão, configure o Java dele nesta sessão do PowerShell antes dos emuladores:
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+java -version
+```
+
+Confirme que a versão exibida é 21 ou superior. Execute o Chrome na mesma
+máquina dos emuladores, pois o modo local acessa `127.0.0.1` (loopback).
+
+1. Instale e compile as Functions.
+
+   ```powershell
+   cd functions
+   npm ci
+   npm run build
+   cd ..
+   ```
+
+2. Em um terminal, mantenha os emuladores em execução.
+
+   ```powershell
+   firebase emulators:start --project demo-lavanderon
+   ```
+
+3. Em outro terminal, popule os emuladores Firestore e Auth com dados fictícios.
+
+   ```powershell
+   cd functions
+   $env:GCLOUD_PROJECT = 'demo-lavanderon'
+   $env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
+   $env:FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
+   npm run seed
+   cd ..
+   ```
+
+   A seed cria os documentos fictícios ausentes e preserva os existentes,
+   inclusive valores alterados. No Auth, cria o síndico se ausente e completa
+   seus claims; não redefine a senha de uma conta existente. Para restaurar o
+   estado inicial, reinicie o armazenamento dos emuladores. Sem importação ou exportação, os dados são
+   temporários.
+
+4. Verifique a integração e execute o aplicativo.
+
+   ```powershell
+   node scripts/verificar-firebase-local.cjs
+   flutter pub get
+   flutter run -d chrome --dart-define=AMBIENTE=local
+   ```
+
+O teste da fundação `verificar-firebase-local.cjs` continua disponível. O teste
+`verificar-fase2-local.cjs` autentica os moradores fictícios Maria (302), Carlos
+(410) e Rafael (508, suspenso), além do síndico local
+`sindico@vision.test` / `LavanderonLocal!2026`. Ele verifica a sessão, a
+concorrência e a idempotência das reservas, a agenda sem nomes e as permissões
+de leitura e escrita. Ambos usam somente `127.0.0.1`, projeto
+`demo-lavanderon` e saem com código diferente de zero em caso de falha.
+
+**Execute as verificações das fases 2 e 3 somente em emuladores isolados e efêmeros.**
+Elas criam reservas fictícias e alteram a agenda: não as execute em uma sessão em
+uso. Para um ambiente limpo, inicie os emuladores sem `--import` nem `--export`,
+aplique a seed, execute o teste e encerre os emuladores; os dados temporários
+serão descartados. Uma execução anterior pode afetar o resultado. No terminal
+na raiz do projeto, execute:
+
+```powershell
+node scripts/verificar-fase2-local.cjs
+node scripts/verificar-fase3-local.cjs
+node scripts/verificar-fase4-local.cjs
+```
+
+A verificação da fase 3 exercita combos, troca e cancelamento, início e
+finalização de uso, cronômetro e processamento de ciclos. Ela altera dados e
+horários fictícios para verificar eventos temporais; não faz parte da abertura
+normal do aplicativo. Como os testes alteram o mesmo ambiente, use uma sessão
+limpa para cada verificação e aplique a seed novamente após reiniciar.
+
+A verificação da fase 4 cobre pedidos de acesso, permissões, manutenção,
+fechamentos, ocorrências, roupas retiradas, conteúdo e sessões do tablet.
+Execute-a em emuladores limpos com a seed fictícia do Vision.
+
+Para processar automaticamente não comparecimentos e ciclos encerrados durante
+o uso local, mantenha o worker abaixo em outro terminal após iniciar e popular
+os emuladores. Ele usa o relógio do servidor e altera dados do emulador; não o
+execute junto à verificação da fase 3, que processa suas próprias fixtures.
+
+```powershell
+cd functions
+$env:GCLOUD_PROJECT = 'demo-lavanderon'
+$env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
+$env:FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
+node scripts/ciclos.cjs
+```
+
+Mantenha todo o fluxo local, sem credenciais ou dados reais. Reserve as portas
+5001 (Functions), 9099 (Auth) e 8080 (Firestore) para os emuladores.
+
+Com `AMBIENTE=local`, selecione Morador e entre com apartamento e primeiro nome
+fictícios. O painel oferece reservas individuais ou em combo, uso imediato,
+confirmação e antecipação, troca e cancelamento, ajuste de cronômetro e registro
+de retirada. O perfil suspenso pode consultar, mas não reservar. Em
+Administração, o síndico entra com o e-mail e senha locais acima. A demo padrão permanece em
+memória e não exige emuladores.
+
+### Operação local e tablet
+
+- Na entrada de morador, use **Pedir acesso** para enviar um pedido. Em
+  **Administração → Operação → Moradores**, aprove o pedido ou edite os
+  cadastros. A seed inclui os 120 números de apartamento do Vision.
+- Em **Operação**, a administração consulta as estatísticas, gerencia a
+  disponibilidade das máquinas, revisa ocorrências e confirma o impacto
+  antes de fechar a lavanderia. O morador registra problemas e retiradas
+  em **Relatos e roupas retiradas**.
+- Em **Comunicados e conteúdo**, a administração publica notícias e
+  tutoriais, envia avisos e acompanha sugestões. O morador consulta seus
+  avisos, acompanha notícias e vota nas sugestões em **Avisos e conteúdo**.
+- Em **Gerenciar tablets**, gere um código de pareamento. Abra uma sessão
+  separada do navegador, selecione **Parear tablet da lavanderia** e digite
+  o código. O painel fica aberto para consulta. Toque em **Usar a lavanderia**
+  para se identificar. A inatividade limpa o formulário de identificação
+  ou encerra a sessão em andamento e devolve o aparelho ao painel público.
+
 Testes e análise:
 
 ```bash
@@ -55,7 +185,7 @@ flutter analyze
 lib/domain/   modelos, AppErro e o contrato LavanderonRepository
 lib/data/demo implementação em memória, relógio simulado e dados do Vision
 lib/app/      providers (Riverpod), rotas e app
-lib/ui/       interface (só importa o contrato, via lib/ui/dominio.dart)
+lib/ui/       interface da demo (importa o contrato via lib/ui/dominio.dart)
   tema/       cores, tipografia e tema Material 3 da marca
   widgets/    componentes: logotipo, cartões de máquina, cronômetro, roupas retiradas
   fluxos/     fluxos usados no celular e no tablet: confirmar uso, máquina ocupada, relatos, roupa
@@ -66,19 +196,21 @@ lib/core/     formatos pt_BR e utilitários
 
 As telas se adaptam à largura: abaixo de 720 px usam barra inferior (celular); acima disso, menu lateral (tablet e computador).
 
-A interface só chama `LavanderonRepository`. Detalhes, cobertura das regras de
-negócio e o mapeamento para Cloud Functions estão em
+A interface da demo usa `LavanderonRepository`. O painel local consulta os
+emuladores diretamente. Detalhes, cobertura das regras de negócio
+e o mapeamento para Cloud Functions estão em
 [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
-## Trocar para Firebase no futuro
+## Evolução da integração Firebase
 
-1. Criar `FirebaseLavanderonRepository implements LavanderonRepository` em
-   `lib/data/firebase/` (veja o README dessa pasta, com o mapeamento método a
-   método).
-2. Em `lib/app/providers.dart`, devolver a nova classe em
-   `lavanderonRepositoryProvider`. É o único ponto de troca.
+A fase local cobre login, agenda, reservas, operação da lavanderia, conteúdo e
+pareamento de tablets. O mapeamento para a integração futura está em
+[`lib/data/firebase/README.md`](lib/data/firebase/README.md).
 
 ## Publicação
+
+O [guia da fase 5](docs/PILOTO.md) descreve os projetos Firebase, a carga
+privada dos dados, a publicação web e a verificação do piloto.
 
 O workflow `.github/workflows/deploy.yml` compila `flutter build web --release`
 com `--base-href /<nome-do-repositorio>/` e publica no GitHub Pages a cada push

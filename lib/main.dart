@@ -3,9 +3,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'app/app.dart';
+import 'app/app_nuvem.dart';
+import 'local/app_local.dart';
+
+const ambiente = String.fromEnvironment('AMBIENTE', defaultValue: 'demo');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('pt_BR');
-  runApp(const ProviderScope(child: LavanderonApp()));
+  runApp(switch (ambiente) {
+    'demo' => const ProviderScope(child: LavanderonApp()),
+    'nuvem' => const AppNuvem(),
+    'local' || 'piloto' || 'producao' => const AppLocal(),
+    _ => const MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Text('Ambiente inválido. Verifique a configuração.'),
+        ),
+      ),
+    ),
+  });
 }

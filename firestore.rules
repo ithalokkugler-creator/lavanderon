@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function dispositivoAtivo(id) {
+      return id is string &&
+        exists(/databases/$(database)/documents/condominios/vision/dispositivos/$(id)) &&
+        get(/databases/$(database)/documents/condominios/vision/dispositivos/$(id)).data.ativo == true;
+    }
+    function tabletPareado() {
+      return request.auth != null && request.auth.token.condoId == 'vision' &&
+        request.auth.token.role == 'tablet' && dispositivoAtivo(request.auth.uid);
+    }
+    function sessaoTabletAtiva(id, dispositivo) {
+      let sessao = get(/databases/$(database)/documents/condominios/vision/sessoesTablet/$(id)).data;
+      return sessao.ativo == true && sessao.moradorId == request.auth.uid &&
+        sessao.tabletId == dispositivo && request.time.toMillis() < sessao.expiraEmMs &&
+        dispositivoAtivo(dispositivo) &&
+        get(/databases/$(database)/documents/condominios/vision/dispositivos/$(dispositivo)).data.sessaoAtualId == id;
+    }
+    function moradorEmSessao() {
+      let id = request.auth.token.get('tabletSessaoId', null);
+      let dispositivo = request.auth.token.get('tabletId', null);
+      return (id == null && dispositivo == null) ||
+        (id is string && dispositivo is string && sessaoTabletAtiva(id, dispositivo));
+    }
+    function administrador() {
+      return request.auth != null && request.auth.token.condoId == 'vision' &&
+        request.auth.token.role == 'sindico' &&
+        exists(/databases/$(database)/documents/condominios/vision/administradores/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/condominios/vision/administradores/$(request.auth.uid)).data.ativo == true;
+    }
+    function ambienteMoradorPermitido() {
+      let ambiente = request.auth.token.get('ambiente', '');
+      let config = /databases/$(database)/documents/condominios/vision/config/ambiente;
+      return ambiente == 'local' ||
+        (ambiente in ['piloto', 'producao'] && exists(config) && get(config).data.ambiente == ambiente);
+    }
+    function apartamentoPermitido() {
+      let apto = request.auth.token.aptoId;
+      let caminho = /databases/$(database)/documents/condominios/vision/apartamentos/$(apto);
+      return apto is string && exists(caminho) &&
+        get(caminho).data.get('existente', true) == true &&
+        ambienteMoradorPermitido() &&
+        (request.auth.token.ambiente != 'piloto' || get(caminho).data.get('piloto', false) == true);
+    }
+    function member() {
+      return request.auth != null && request.auth.token.condoId == 'vision' && (
+        (request.auth.token.role == 'morador' &&
+          exists(/databases/$(database)/documents/condominios/vision/moradores/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/condominios/vision/moradores/$(request.auth.uid)).data.ativo == true &&
+          get(/databases/$(database)/documents/condominios/vision/moradores/$(request.auth.uid)).data.aptoId == request.auth.token.aptoId &&
+          apartamentoPermitido() && moradorEmSessao()) ||
+        administrador());
+    }
+    match /condominios/vision/maquinas/{id} {
+      allow read: if member() || tabletPareado() || (request.auth != null && request.auth.token.role == 'teste_local' && request.auth.token.condoId == 'vision');
+      allow write: if false;
+    }
+    match /condominios/vision/agendas/{id} {
+      allow read: if member();
+      allow write: if false;
+    }
+    match /condominios/vision/reservas/{id} {
+      allow read: if member() && (request.auth.token.role == 'sindico' || resource.data.aptoId == request.auth.token.aptoId);
+      allow write: if false;
+    }
+    match /condominios/vision/fechamentos/{id} {
+      allow read: if member() || tabletPareado();
+    }
+    match /condominios/vision/retiradas/{id} {
+      allow read: if member() || tabletPareado();
+    }
+    match /condominios/vision/dispositivos/{id} {
+      allow read: if administrador() || (tabletPareado() && request.auth.uid == id);
+    }
+    match /condominios/vision/config/tablet {
+      allow read: if administrador();
+    }
+    // Versão "nuvem" (plano gratuito, sem Cloud Functions): uma fila de
+    // ações numeradas. O app só acrescenta; nada é editado nem apagado.
+    match /nuvem/vision {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null &&
+        request.resource.data.keys().hasOnly(['epoca', 'ancora', 'seq']) &&
+        request.resource.data.seq == 0;
+      allow update: if request.auth != null &&
+        request.resource.data.keys().hasOnly(['epoca', 'ancora', 'seq']) && (
+          // próxima ação da fila
+          (request.resource.data.epoca == resource.data.epoca &&
+           request.resource.data.ancora == resource.data.ancora &&
+           request.resource.data.seq == resource.data.seq + 1) ||
+          // reinício do piloto (nova época, fila vazia)
+          (request.resource.data.epoca != resource.data.epoca &&
+           request.resource.data.seq == 0));
+      match /epocas/{epoca}/acoes/{id} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null &&
+          request.resource.data.keys().hasOnly(['seq', 't', 'tipo', 'dados', 'cliente']) &&
+          request.resource.data.t == request.time &&
+          request.resource.data.tipo is string &&
+          getAfter(/databases/$(database)/documents/nuvem/vision).data.epoca == epoca &&
+          getAfter(/databases/$(database)/documents/nuvem/vision).data.seq == request.resource.data.seq;
+      }
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

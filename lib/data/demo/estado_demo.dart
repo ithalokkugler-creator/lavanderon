@@ -74,7 +74,25 @@ class EstadoDemo {
   late DateTime ultimoTick;
 
   int _seq = 0;
-  String novoId(String prefixo) => '$prefixo${++_seq}';
+
+  /// Versão em nuvem: ids presos a um "escopo" (a ação nº N ou o minuto da
+  /// rotina) para que todos os aparelhos gerem os mesmos ids na mesma ordem.
+  String? _escopo;
+  int _seqEscopo = 0;
+  String? get escopoId => _escopo;
+  set escopoId(String? v) {
+    if (v != _escopo) _seqEscopo = 0;
+    _escopo = v;
+  }
+
+  String novoId(String prefixo) => _escopo == null
+      ? '$prefixo${++_seq}'
+      : '$prefixo$_escopo.${++_seqEscopo}';
+
+  /// Versão em nuvem: ao reprocessar o histórico, não dispara alertas nem
+  /// recálculos a cada passo.
+  bool silenciarAvisos = false;
+  bool pausarNotificacoes = false;
 
   // Notificação de mudanças ---------------------------------------------
   final StreamController<void> mudancas = StreamController<void>.broadcast();
@@ -82,6 +100,7 @@ class EstadoDemo {
   final StreamController<void> segundos = StreamController<void>.broadcast();
 
   void notificar() {
+    if (pausarNotificacoes) return;
     if (!mudancas.isClosed) mudancas.add(null);
   }
 
@@ -107,6 +126,8 @@ class EstadoDemo {
     pedidos.clear();
     moradorAtualId = null;
     _seq = 0;
+    _escopo = null;
+    _seqEscopo = 0;
   }
 
   void fechar() {
@@ -137,7 +158,7 @@ class EstadoDemo {
       rota: rota,
     );
     avisos.add(a);
-    if (emitir && !novosAvisos.isClosed) novosAvisos.add(a);
+    if (emitir && !silenciarAvisos && !novosAvisos.isClosed) novosAvisos.add(a);
     return a;
   }
 
