@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import 'package:lavanderon/core/formatos.dart' show inicioDoDia;
 
 /// Formatação pt-BR usada pelas telas.
 abstract final class Fmt {
@@ -17,8 +18,8 @@ abstract final class Fmt {
 
   /// "Hoje", "Amanhã", "Ontem" ou "qua, 26/11"
   static String dia(DateTime d, DateTime agora) {
-    final a = DateTime(agora.year, agora.month, agora.day);
-    final b = DateTime(d.year, d.month, d.day);
+    final a = inicioDoDia(agora);
+    final b = inicioDoDia(d);
     final dif = b.difference(a).inDays;
     if (dif == 0) return 'Hoje';
     if (dif == 1) return 'Amanhã';

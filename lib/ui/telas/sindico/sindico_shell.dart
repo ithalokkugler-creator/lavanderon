@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/router.dart' show permissaoDaRota;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
@@ -25,6 +26,7 @@ const _itens = [
   _ItemS('/sindico/maquinas', 'Máquinas', Icons.local_laundry_service_rounded),
   _ItemS('/sindico/ocorrencias', 'Ocorrências', Icons.assignment_late_rounded),
   _ItemS('/sindico/apartamentos', 'Apartamentos', Icons.apartment_rounded),
+  _ItemS('/sindico/moradores', 'Moradores', Icons.people_alt_rounded),
   _ItemS('/sindico/comunicados', 'Comunicados', Icons.campaign_rounded),
   _ItemS('/sindico/estatisticas', 'Estatísticas', Icons.insights_rounded),
   _ItemS('/sindico/config', 'Configurações', Icons.tune_rounded),
@@ -39,14 +41,15 @@ class ShellSindico extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final largo = MediaQuery.sizeOf(context).width >= Medidas.breakDesktop;
     final abertas = (ref.watch(ocorrenciasProvider).value ?? const <Ocorrencia>[]).where((o) => o.status == StatusOcorrencia.aberta).length;
-    final nome = ref.watch(sessaoProvider).adminNome ?? 'Síndico';
+    final sessao = ref.watch(sessaoProvider);
+    final nome = sessao.adminNome ?? 'Síndico';
 
     // Em telas baixas (celular deitado, teclado aberto) o menu rola em vez de estourar.
     Widget menu({bool fecharAoTocar = false}) => LayoutBuilder(
         builder: (context, c) => SingleChildScrollView(
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: c.maxHeight),
-                child: IntrinsicHeight(child: _conteudoMenu(context, ref, nome, abertas, fecharAoTocar)),
+                child: IntrinsicHeight(child: _conteudoMenu(context, ref, sessao, nome, abertas, fecharAoTocar)),
               ),
             ));
 
@@ -64,14 +67,14 @@ class ShellSindico extends ConsumerWidget {
     );
   }
 
-  Widget _conteudoMenu(BuildContext context, WidgetRef ref, String nome, int abertas, bool fecharAoTocar) =>
+  Widget _conteudoMenu(BuildContext context, WidgetRef ref, Sessao sessao, String nome, int abertas, bool fecharAoTocar) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Padding(padding: EdgeInsets.fromLTRB(22, 24, 22, 4), child: LogoCicloCerto(altura: 24)),
           const Padding(
             padding: EdgeInsets.fromLTRB(22, 0, 22, 18),
             child: Text('ÁREA DO SÍNDICO', style: TextStyle(fontSize: 11.5, letterSpacing: 1.3, fontWeight: FontWeight.w900, color: Cores.textoFraco)),
           ),
-          for (final i in _itens)
+          for (final i in _itens.where((i) => permissaoDaRota(i.rota) == null || sessao.pode(permissaoDaRota(i.rota)!)))
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
               child: Material(
@@ -80,7 +83,7 @@ class ShellSindico extends ConsumerWidget {
                 child: ListTile(
                   dense: true,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  leading: Contador(i.rota.endsWith('ocorrencias') ? abertas : 0, child: Icon(i.icone, color: local.startsWith(i.rota) ? Cores.marca : Cores.textoSuave)),
+                  leading: Contador(i.rota.endsWith('ocorrencias') ? abertas : (i.rota.endsWith('moradores') ? (ref.watch(pedidosAcessoProvider).value?.length ?? 0) : 0), child: Icon(i.icone, color: local.startsWith(i.rota) ? Cores.marca : Cores.textoSuave)),
                   title: Text(i.rotulo, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: local.startsWith(i.rota) ? Cores.marca : Cores.texto)),
                   onTap: () {
                     if (fecharAoTocar) Navigator.pop(context);
@@ -98,13 +101,19 @@ class ShellSindico extends ConsumerWidget {
               child: Row(children: [
                 const CircleAvatar(backgroundColor: Cores.marca, child: Icon(Icons.admin_panel_settings_rounded, color: Colors.white, size: 20)),
                 const SizedBox(width: 10),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(nome, style: const TextStyle(fontWeight: FontWeight.w800)), const Text('Síndico', style: TextStyle(color: Cores.textoSuave, fontSize: 12.5))])),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(nome, style: const TextStyle(fontWeight: FontWeight.w800)), Text(sessao.membro?.papelLegivel ?? 'Síndico', style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5))])),
                 IconButton(
                   tooltip: 'Sair',
                   icon: const Icon(Icons.logout_rounded, size: 20),
-                  onPressed: () {
+                  onPressed: () async {
+                    final conta = ref.read(contaEquipeProvider);
+                    if (conta != null && sessao.membro != null) {
+                      // Nuvem: sai da conta e o app reabre como aparelho comum.
+                      await conta.sair();
+                      return;
+                    }
                     ref.read(sessaoProvider.notifier).sair();
-                    context.go('/entrar');
+                    if (context.mounted) context.go('/entrar');
                   },
                 ),
               ]),
@@ -216,12 +225,12 @@ class PainelSindicoTela extends ConsumerWidget {
   const PainelSindicoTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final maquinas = ref.watch(maquinasProvider).value ?? const <Maquina>[];
     final ocorr = ref.watch(ocorrenciasProvider).value ?? const <Ocorrencia>[];
     final roupas = ref.watch(roupasRetiradasProvider).value ?? const <RoupaRetirada>[];
     final fech = ref.watch(fechamentoProvider).value;
-    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     final reservasHoje = ref.watch(reservasDoDiaProvider(hoje)).value ?? const <Reserva>[];
     final abertas = ocorr.where((o) => o.status == StatusOcorrencia.aberta || o.status == StatusOcorrencia.emAndamento).sortedBy((o) => o.criadaEm).reversed.toList()
       ..sort((a, b) => (b.urgente ? 1 : 0) - (a.urgente ? 1 : 0));
@@ -261,7 +270,10 @@ class PainelSindicoTela extends ConsumerWidget {
             const TituloSecao('Pendências'),
             CartaoBase(
               child: Column(children: [
-                _Pendencia(Icons.person_add_alt_1_rounded, 'Pedidos de acesso', '2 aguardando', Cores.marca),
+                InkWell(
+                  onTap: ref.watch(sessaoProvider).pode(Permissoes.moradoresGerenciar) ? () => context.go('/sindico/moradores') : null,
+                  child: _Pendencia(Icons.person_add_alt_1_rounded, 'Pedidos de acesso', switch (ref.watch(pedidosAcessoProvider).value?.length ?? 0) { 0 => 'nenhum', 1 => '1 aguardando', final n => '$n aguardando' }, Cores.marca),
+                ),
                 _Pendencia(Icons.inventory_2_rounded, 'Roupas retiradas há mais de 24 h', roupasAntigas == 0 ? 'nenhuma' : '$roupasAntigas', Cores.semRegistro),
                 _Pendencia(Icons.lightbulb_rounded, 'Sugestões novas', '${(ref.watch(sugestoesProvider).value ?? const <Sugestao>[]).where((s) => s.status == StatusSugestao.recebida).length}', Cores.reservada),
                 const _Pendencia(Icons.tablet_mac_rounded, 'Tablet da lavanderia', 'online', Cores.livre),

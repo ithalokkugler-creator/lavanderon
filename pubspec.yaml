@@ -50,6 +50,8 @@ dependencies:
   web: ^1.1.1
   flutter_localizations:
     sdk: flutter
+  archive: ^4.7.1
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:

@@ -5,8 +5,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../tema/tema.dart';
 
-/// Marca CicloCerto: o último "o" é a porta redonda de uma lavadora,
-/// que também lembra um olho (Vision). Seção 18.8 do plano.
+/// Marca CicloCerto: o último "o" é a porta redonda de uma lavadora.
+/// Seção 18.8 do plano.
 class PortaLogo extends StatelessWidget {
   const PortaLogo({super.key, this.tamanho = 40, this.claro = false});
   final double tamanho;
@@ -50,7 +50,7 @@ class _PortaPainter extends CustomPainter {
     canvas.drawPath(onda, Paint()..color = claro ? Colors.white.withValues(alpha: 0.55) : Cores.agua);
     canvas.restore();
 
-    // Pupila/brilho: o "olho" do Vision
+    // Brilho no vidro da porta
     canvas.drawCircle(c.translate(-r * 0.22, -r * 0.24), r * 0.11,
         Paint()..color = claro ? Colors.white : Colors.white.withValues(alpha: 0.95));
   }
@@ -60,10 +60,12 @@ class _PortaPainter extends CustomPainter {
 }
 
 class LogoCicloCerto extends StatelessWidget {
-  const LogoCicloCerto({super.key, this.altura = 28, this.claro = false, this.comAssinatura = false});
+  const LogoCicloCerto({super.key, this.altura = 28, this.claro = false, this.assinatura});
   final double altura;
   final bool claro;
-  final bool comAssinatura;
+
+  /// Linha de baixo, ex.: "Lavanderia do Vision" (`InfoCondominio.assinatura`).
+  final String? assinatura;
 
   @override
   Widget build(BuildContext context) {
@@ -80,14 +82,14 @@ class LogoCicloCerto extends StatelessWidget {
         ),
       ],
     );
-    if (!comAssinatura) return palavra;
+    if (assinatura == null || assinatura!.isEmpty) return palavra;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         palavra,
         const SizedBox(height: 4),
-        Text('Lavanderia do Vision',
+        Text(assinatura!,
             style: GoogleFonts.nunito(
                 fontSize: altura * 0.42, fontWeight: FontWeight.w700, color: claro ? Colors.white70 : Cores.textoSuave)),
       ],

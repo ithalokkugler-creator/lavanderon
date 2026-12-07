@@ -53,7 +53,7 @@ class NoticiasTela extends ConsumerWidget {
   const NoticiasTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final lista = [...(ref.watch(noticiasProvider).value ?? const <Noticia>[])]
       ..sort((a, b) => a.fixada != b.fixada ? (a.fixada ? -1 : 1) : b.publicadaEm.compareTo(a.publicadaEm));
     return PaginaMorador(

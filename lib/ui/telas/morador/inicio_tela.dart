@@ -19,7 +19,7 @@ class InicioTela extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final m = ref.watch(sessaoProvider).morador;
     if (m == null) return const SizedBox();
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final maquinas = ref.watch(maquinasProvider).value ?? const <Maquina>[];
     final reservas = ref.watch(reservasDoAptoProvider(m.aptoId)).value ?? const <Reserva>[];
     final avisos = ref.watch(avisosProvider(m.aptoId)).value ?? const <Aviso>[];
@@ -251,7 +251,7 @@ class _ProximosLivres extends ConsumerWidget {
   final DateTime agora;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     Widget linha(TipoMaquina tipo) {
       final grade = ref.watch(gradeProvider((hoje, tipo))).value ?? const <SlotGrade>[];
       final livres = grade.where((s) => !s.passado && !s.fechado && s.livres > 0 && s.inicio.isAfter(agora)).take(4).toList();

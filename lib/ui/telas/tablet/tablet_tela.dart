@@ -125,7 +125,7 @@ class _BarraTopo extends ConsumerWidget {
   final VoidCallback onSairModo;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final fech = ref.watch(fechamentoProvider).value;
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 14, 16, 14),
@@ -190,7 +190,7 @@ class _PainelTablet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final maquinas = ref.watch(maquinasProvider).value ?? const <Maquina>[];
     final noticias = ref.watch(noticiasProvider).value ?? const <Noticia>[];
     final fech = ref.watch(fechamentoProvider).value;
@@ -376,7 +376,7 @@ class _ProximasHoras extends ConsumerWidget {
   final DateTime agora;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     final reservas = (ref.watch(reservasDoDiaProvider(hoje)).value ?? const <Reserva>[])
         .where((r) => r.status == StatusReserva.agendada && r.inicio.isAfter(agora))
         .sortedBy((r) => r.inicio)
@@ -424,7 +424,7 @@ class _ConteudoTabletState extends ConsumerState<_ConteudoTablet> {
   String _busca = '';
   @override
   Widget build(BuildContext context) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final noticias = ref.watch(noticiasProvider).value ?? const <Noticia>[];
     return DefaultTabController(
       length: 2,

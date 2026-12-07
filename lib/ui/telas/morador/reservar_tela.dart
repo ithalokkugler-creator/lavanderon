@@ -89,10 +89,10 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
 
   @override
   Widget build(BuildContext context) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final cfg = ref.watch(configProvider).value;
     final dias = cfg?.antecedenciaDias ?? 7;
-    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     final dia = hoje.add(Duration(days: _diaIdx));
     final grade = ref.watch(gradeProvider((dia, _tipo)));
     final ctx = ref.watch(contextoAcaoProvider);

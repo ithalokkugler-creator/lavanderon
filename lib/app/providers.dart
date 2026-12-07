@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/demo/demo_lavanderon_repository.dart';
 import '../domain/lavanderon_repository.dart';
 import '../domain/models/models.dart';
+import 'equipe.dart';
+
+export 'equipe.dart';
 
 /// PONTO ÚNICO DE TROCA: hoje devolve a demo em memória. Para usar o
 /// Firebase, devolva aqui uma `FirebaseLavanderonRepository`.
@@ -26,6 +29,12 @@ final roupasRetiradasProvider = StreamProvider<List<RoupaRetirada>>(
 
 final fechamentoProvider = StreamProvider<Fechamento?>(
     (ref) => ref.watch(lavanderonRepositoryProvider).fechamentoAtivo());
+
+final condominioProvider = StreamProvider<InfoCondominio>(
+    (ref) => ref.watch(lavanderonRepositoryProvider).condominio());
+
+final pedidosAcessoProvider = StreamProvider<List<PedidoAcesso>>(
+    (ref) => ref.watch(lavanderonRepositoryProvider).pedidosAcesso());
 
 final configProvider = StreamProvider<ConfigRegras>(
     (ref) => ref.watch(lavanderonRepositoryProvider).config());
@@ -77,7 +86,19 @@ class Sessao {
     this.morador,
     this.adminNome,
     this.moradorTablet,
+    this.membro,
   });
+
+  /// Pessoa da equipe logada com e-mail e senha (versão nuvem). Na
+  /// demonstração o síndico entra pelo botão e fica `null`.
+  final MembroEquipe? membro;
+
+  /// A pessoa logada na área do síndico pode [permissao]?
+  /// Na demonstração, pode tudo.
+  bool pode(String permissao) =>
+      perfil == Perfil.sindico &&
+      adminNome != null &&
+      (membro?.pode(permissao) ?? true);
 
   final Perfil perfil;
 
@@ -105,6 +126,7 @@ class Sessao {
     Object? morador = _naoMuda,
     Object? adminNome = _naoMuda,
     Object? moradorTablet = _naoMuda,
+    Object? membro = _naoMuda,
   }) =>
       Sessao(
         perfil: perfil ?? this.perfil,
@@ -115,6 +137,7 @@ class Sessao {
         moradorTablet: identical(moradorTablet, _naoMuda)
             ? this.moradorTablet
             : moradorTablet as Morador?,
+        membro: identical(membro, _naoMuda) ? this.membro : membro as MembroEquipe?,
       );
 }
 
@@ -122,7 +145,12 @@ const Object _naoMuda = Object();
 
 class SessaoNotifier extends Notifier<Sessao> {
   @override
-  Sessao build() => const Sessao();
+  Sessao build() {
+    final m = ref.read(membroInicialProvider);
+    return m == null
+        ? const Sessao()
+        : Sessao(perfil: Perfil.sindico, adminNome: m.nome, membro: m);
+  }
 
   void entrarMorador(Morador m) =>
       state = state.copyWith(perfil: Perfil.morador, morador: m);
@@ -130,8 +158,8 @@ class SessaoNotifier extends Notifier<Sessao> {
   /// Sai de tudo e volta para a tela de entrada do morador.
   void sair() => state = const Sessao();
 
-  void entrarSindico(String nome) =>
-      state = state.copyWith(perfil: Perfil.sindico, adminNome: nome);
+  void entrarSindico(String nome, {MembroEquipe? membro}) => state =
+      state.copyWith(perfil: Perfil.sindico, adminNome: nome, membro: membro);
 
   void modoTablet() =>
       state = state.copyWith(perfil: Perfil.tablet, moradorTablet: null);

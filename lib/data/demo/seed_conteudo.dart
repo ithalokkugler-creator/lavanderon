@@ -1,3 +1,4 @@
+import '../../core/formatos.dart';
 import '../../domain/models/models.dart';
 
 /// Tutoriais gerais (plano, seção 6.13). Conteúdo prático e independente de
@@ -334,7 +335,7 @@ const List<Tutorial> tutoriaisVision = [
 List<Noticia> noticiasVision(DateTime agora) {
   DateTime atras(int dias, int h, int m) {
     final d = agora.subtract(Duration(days: dias));
-    return DateTime(d.year, d.month, d.day, h, m);
+    return dataComo(d, d.year, d.month, d.day, h, m);
   }
 
   return [
@@ -412,6 +413,38 @@ List<Noticia> noticiasVision(DateTime agora) {
       leituras: 38,
     ),
   ];
+}
+
+/// Comunicado de boas-vindas de um condomínio novo, com as regras dele.
+Noticia noticiaBoasVindas({
+  required String condominio,
+  required ConfigRegras config,
+  required DateTime em,
+}) {
+  final h = config.slotMin == 60 ? '1 hora' : '${config.slotMin} minutos';
+  return Noticia(
+    id: 'n-boas-vindas',
+    titulo: 'Bem-vindos ao CicloCerto',
+    resumo:
+        'Reserve máquinas, acompanhe o cronômetro e receba aviso quando sua roupa ficar pronta.',
+    corpo: 'O CicloCerto é o novo sistema da lavanderia do $condominio. Funciona 24 horas por dia e foi feito para acabar com a fila e com o "quem estava usando a máquina?".\n\n'
+        '## Como funciona\n\n'
+        '- Entre com o seu apartamento e o seu primeiro nome. Sem cadastro? Toque em "pedir acesso ao síndico".\n'
+        '- Reserve horários de $h, até ${config.antecedenciaDias} dias à frente.\n'
+        '- Cada apartamento pode fazer ${config.lavagensDia} lavagens e ${config.secagensDia} secagens por dia.\n'
+        '- Quem faz a reserva é o apartamento: qualquer morador pode confirmar ou cancelar.\n\n'
+        '## No dia da reserva\n\n'
+        'Toque em Confirmar uso a partir de ${config.checkinAntesMin} minutos antes do horário. Informe o tempo que o visor da máquina mostra e o cronômetro avisa todos quando a máquina vai liberar.\n\n'
+        'Se você não confirmar até ${config.toleranciaMin} minutos depois do início, o horário é liberado para outros moradores.\n\n'
+        '## Algo deu errado?\n\n'
+        '- Máquina ocupada no seu horário: toque em A máquina está ocupada e troque na hora.\n'
+        '- Problema na máquina ou na lavanderia: use Relatar.\n\n'
+        'Não há multas nem advertências. O síndico só é informado quando alguma regra de convivência não é respeitada.',
+    prioridade: PrioridadeNoticia.importante,
+    publicadaEm: em,
+    fixada: true,
+    autor: 'Síndico',
+  );
 }
 
 /// Sugestões iniciais.

@@ -214,7 +214,7 @@ class _OcorrenciasSindicoState extends ConsumerState<OcorrenciasSindicoTela> {
   bool _soAbertas = true;
   @override
   Widget build(BuildContext context) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final todas = ref.watch(ocorrenciasProvider).value ?? const <Ocorrencia>[];
     final lista = todas
         .where((o) => _tipo == null || o.tipo == _tipo)
@@ -248,7 +248,7 @@ class MaquinasSindicoTela extends ConsumerWidget {
   const MaquinasSindicoTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final maquinas = (ref.watch(maquinasProvider).value ?? const <Maquina>[]).sortedBy((m) => '${m.tipo.index}${m.ordem.toString().padLeft(2, '0')}');
     return PaginaSindico(titulo: 'Máquinas', subtitulo: '6 lavadoras e 6 secadoras', filhos: [
       for (final m in maquinas)
@@ -292,8 +292,8 @@ class _AgendaSindicoState extends ConsumerState<AgendaSindicoTela> {
   bool _mostrarPassadas = false;
   @override
   Widget build(BuildContext context) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
-    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     final dia = hoje.add(Duration(days: _dia));
     final maquinas = (ref.watch(maquinasProvider).value ?? const <Maquina>[]).sortedBy((m) => '${m.tipo.index}${m.ordem.toString().padLeft(2, '0')}');
     final reservas = (ref.watch(reservasDoDiaProvider(dia)).value ?? const <Reserva>[]).where((r) => r.status != StatusReserva.cancelada).toList();

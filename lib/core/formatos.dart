@@ -55,8 +55,19 @@ String diaRelativo(DateTime d, DateTime agora) {
 String dataHoraRelativa(DateTime d, DateTime agora) =>
     '${diaRelativo(d, agora)}, ${hora(d)}';
 
-/// Meia-noite local do dia de [d].
-DateTime inicioDoDia(DateTime d) => DateTime(d.year, d.month, d.day);
+/// Meia-noite do dia de [d], no mesmo "tipo" de data: a demonstração usa a
+/// hora do aparelho; a versão nuvem usa a hora do condomínio guardada em
+/// datas UTC (veja `RelogioNuvem`).
+DateTime inicioDoDia(DateTime d) => d.isUtc
+    ? DateTime.utc(d.year, d.month, d.day)
+    : DateTime(d.year, d.month, d.day);
+
+/// `DateTime(ano, mes, dia, h, m)` no mesmo tipo de [ref] (UTC ou local).
+DateTime dataComo(DateTime ref, int ano, int mes,
+        [int dia = 1, int h = 0, int m = 0]) =>
+    ref.isUtc
+        ? DateTime.utc(ano, mes, dia, h, m)
+        : DateTime(ano, mes, dia, h, m);
 
 bool mesmoDia(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;

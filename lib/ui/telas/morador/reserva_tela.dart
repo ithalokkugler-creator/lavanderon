@@ -19,7 +19,7 @@ class ReservaTela extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ctx = ref.watch(contextoAcaoProvider);
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final r = ctx == null ? null : (ref.watch(reservasDoAptoProvider(ctx.aptoId)).value ?? const <Reserva>[]).where((x) => x.id == reservaId).firstOrNull;
     if (r == null) {
       return const PaginaMorador(titulo: 'Reserva', voltar: true, filhos: [EstadoVazio(icone: Icons.search_off_rounded, titulo: 'Reserva não encontrada')]);

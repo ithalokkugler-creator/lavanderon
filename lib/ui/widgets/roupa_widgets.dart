@@ -20,7 +20,7 @@ class ListaRoupasRetiradas extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final todas = (ref.watch(roupasRetiradasProvider).value ?? const <RoupaRetirada>[]).where((r) => r.recolhidaEm == null).toList()
       ..sort((a, b) => b.desde.compareTo(a.desde));
     final ctxAtual = ref.watch(contextoAcaoProvider);

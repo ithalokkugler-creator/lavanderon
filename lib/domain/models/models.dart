@@ -1,8 +1,10 @@
 export 'aviso.dart';
+export 'condominio.dart';
 export 'config.dart';
 export 'conteudo.dart';
 export 'estatisticas.dart';
 export 'maquina.dart';
 export 'ocorrencia.dart';
+export 'permissoes.dart';
 export 'pessoas.dart';
 export 'reserva.dart';

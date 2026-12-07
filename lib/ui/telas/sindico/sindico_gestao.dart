@@ -35,26 +35,32 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Toque num apartamento para ver os moradores e ativar ou suspender o acesso.', style: TextStyle(color: Cores.textoSuave)),
         const SizedBox(height: 12),
+        // Uma linha por andar (e por bloco), montada pela estrutura do
+        // condomínio. Casas (sem andar) ficam numa linha só.
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: Column(children: [
-            for (var andar = 6; andar >= 1; andar--)
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (final linha in _linhas(aptos))
               Row(children: [
-                SizedBox(width: 44, child: Text('$andarº', style: const TextStyle(fontWeight: FontWeight.w900, color: Cores.textoSuave))),
-                for (var f = 1; f <= 20; f++)
+                SizedBox(
+                  width: 64,
+                  child: Text(linha.$1, style: const TextStyle(fontWeight: FontWeight.w900, color: Cores.textoSuave)),
+                ),
+                for (final a in linha.$2)
                   Builder(builder: (_) {
-                    final id = '$andar${f.toString().padLeft(2, '0')}';
-                    final a = aptos.firstWhereOrNull((x) => x.id == id);
-                    final existe = a?.existe ?? false;
-                    final ativo = a?.ativo ?? false;
+                    final id = a.id;
+                    final existe = a.existe;
+                    final ativo = a.ativo;
                     final cor = !existe ? Cores.borda : (ativo ? Cores.livre : Cores.problema);
+                    final texto = a.bloco != null && a.rotulo.startsWith('${a.bloco}-') ? a.rotulo.substring(a.bloco!.length + 1) : a.rotulo;
                     return Padding(
                       padding: const EdgeInsets.all(2),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(8),
                         onTap: existe ? () => setState(() => _sel = id) : null,
                         child: Container(
-                          width: 44,
+                          constraints: const BoxConstraints(minWidth: 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
                           height: 34,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
@@ -62,7 +68,7 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
                             border: Border.all(color: _sel == id ? Cores.marca : cor.withValues(alpha: existe ? 0.6 : 1), width: _sel == id ? 2.5 : 1),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: Text(id, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: existe ? cor : Cores.textoFraco)),
+                          child: Text(texto, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: existe ? cor : Cores.textoFraco)),
                         ),
                       ),
                     );
@@ -84,11 +90,11 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
         : CartaoBase(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
-                Text('Apartamento ${sel.id}', style: Theme.of(context).textTheme.titleLarge),
+                Text('Apartamento ${sel.rotulo}', style: Theme.of(context).textTheme.titleLarge),
                 const Spacer(),
                 Selo(cor: sel.ativo ? Cores.livre : Cores.problema, texto: sel.ativo ? 'Ativo' : 'Suspenso', forte: true),
               ]),
-              Text('${sel.andar}º andar', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+              Text([if (sel.bloco != null) 'Bloco ${sel.bloco}', if (sel.andar > 0) '${sel.andar}º andar'].join(' · '), style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
               const SizedBox(height: 14),
               const Text('Moradores', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 6),
@@ -100,7 +106,7 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
                 icone: sel.ativo ? Icons.block_rounded : Icons.check_circle_rounded,
                 cor: sel.ativo ? Cores.problema : Cores.livre,
                 onPressed: () => repo.definirAptoAtivo(sel.id, !sel.ativo),
-                sucesso: sel.ativo ? 'Ap ${sel.id} suspenso.' : 'Ap ${sel.id} ativado.',
+                sucesso: sel.ativo ? 'Ap ${sel.rotulo} suspenso.' : 'Ap ${sel.rotulo} ativado.',
               ),
             ]),
           );
@@ -118,6 +124,23 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
       ],
     );
   }
+}
+
+/// Linhas da grade: (rótulo, apartamentos), do andar mais alto para o mais
+/// baixo, bloco por bloco.
+List<(String, List<Apartamento>)> _linhas(List<Apartamento> aptos) {
+  final ordenados = [...aptos]..sort((a, b) => a.ordem != b.ordem ? a.ordem.compareTo(b.ordem) : a.id.compareTo(b.id));
+  final blocos = ordenados.map((a) => a.bloco ?? '').toSet().toList()..sort();
+  final linhas = <(String, List<Apartamento>)>[];
+  for (final b in blocos) {
+    final doBloco = ordenados.where((a) => (a.bloco ?? '') == b).toList();
+    final andares = doBloco.map((a) => a.andar).toSet().toList()..sort((x, y) => y.compareTo(x));
+    for (final andar in andares) {
+      final rotulo = [if (b.isNotEmpty) b, andar > 0 ? '$andarº' : 'Casas'].join(' · ');
+      linhas.add((rotulo, doBloco.where((a) => a.andar == andar).toList()));
+    }
+  }
+  return linhas;
 }
 
 class _Ponto extends StatelessWidget {
@@ -138,7 +161,7 @@ class ComunicadosSindicoTela extends ConsumerWidget {
   const ComunicadosSindicoTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final todas = ref.watch(noticiasProvider).value ?? const <Noticia>[];
     // Fixados primeiro, depois os mais recentes.
     final lista = [...todas]..sort((a, b) {

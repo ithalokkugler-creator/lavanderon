@@ -20,7 +20,7 @@ class MaquinaTela extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final m = (ref.watch(maquinasProvider).value ?? const <Maquina>[]).where((x) => x.id == maquinaId).firstOrNull;
     if (m == null) return const PaginaMorador(titulo: 'Máquina', voltar: true, filhos: [Center(child: CircularProgressIndicator())]);
     return PaginaMorador(titulo: m.nome, subtitulo: nomeTipo(m.tipo), voltar: true, filhos: [PainelMaquina(maquina: m, agora: agora, rotaReserva: (id) => '/m/reserva/$id')]);
@@ -41,7 +41,7 @@ class PainelMaquina extends ConsumerWidget {
     final v = visualMaquina(m, agora);
     final ctx = ref.watch(contextoAcaoProvider);
     final ativo = ref.watch(aptoAtivoProvider);
-    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     final reservasApto = ctx == null ? const <Reserva>[] : (ref.watch(reservasDoAptoProvider(ctx.aptoId)).value ?? const <Reserva>[]);
     final cfg = ref.watch(configProvider).value;
     final minhaAqui = reservasApto

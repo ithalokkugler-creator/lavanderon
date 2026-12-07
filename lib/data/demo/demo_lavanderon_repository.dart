@@ -10,9 +10,11 @@ import '../../domain/models/models.dart';
 import 'derivacao.dart';
 import 'estado_demo.dart';
 import 'regras_admin.dart';
+import 'regras_moradores.dart';
 import 'regras_problemas.dart';
 import 'regras_reserva.dart';
 import 'relogio_demo.dart';
+import 'seed_definicao.dart';
 import 'seed_vision.dart';
 import 'tick.dart';
 
@@ -56,19 +58,34 @@ class _StreamViva<T> extends Stream<T> {
   }
 }
 
-/// Implementação em memória do repositório, com dados fictícios do
-/// Condomínio Vision e relógio simulado.
+/// Implementação em memória do repositório (o "motor" de regras). Sozinha,
+/// é a demonstração com dados fictícios do Condomínio Vision e relógio
+/// simulado; dentro da versão nuvem, reaplica a fila de ações.
 class DemoLavanderonRepository implements LavanderonRepository {
   /// [autoTick] liga o relógio de 1 s (desligue nos testes e use
   /// [avancarRelogio]). [relogio] permite fixar a hora nos testes.
-  DemoLavanderonRepository({RelogioDemo? relogio, bool autoTick = true})
-      : _estado = EstadoDemo(relogio ?? RelogioDemo()) {
+  /// [definicao] carrega um condomínio cadastrado em vez do Vision de
+  /// exemplo; [vazio] começa sem nada, esperando a ação `inicializar`.
+  DemoLavanderonRepository({
+    RelogioDemo? relogio,
+    bool autoTick = true,
+    DefinicaoCondominio? definicao,
+    bool vazio = false,
+  }) : _estado = EstadoDemo(relogio ?? RelogioDemo()) {
     _d = Derivacao(_estado);
     _reservas = RegrasReserva(_estado, _d);
     _problemas = RegrasProblemas(_estado, _d, _reservas);
     _admin = RegrasAdmin(_estado, _problemas);
+    _moradores = RegrasMoradores(_estado);
     _tick = Tick(_estado, _d);
-    popularSeedVision(_estado);
+    if (definicao != null) {
+      popularDeDefinicao(_estado, definicao);
+    } else if (vazio) {
+      _estado.inicializado = false;
+      _estado.ultimoTick = _estado.relogio.inicio;
+    } else {
+      popularSeedVision(_estado);
+    }
     _assinatura = _d.assinatura();
     if (autoTick) {
       _timer = Timer.periodic(const Duration(seconds: 1), (_) => _pulso());
@@ -80,11 +97,15 @@ class DemoLavanderonRepository implements LavanderonRepository {
   late final RegrasReserva _reservas;
   late final RegrasProblemas _problemas;
   late final RegrasAdmin _admin;
+  late final RegrasMoradores _moradores;
   late final Tick _tick;
   Timer? _timer;
   String _assinatura = '';
 
   EstadoDemo get _e => _estado;
+
+  /// O estado inteiro (para as fotos da fila e o cache no aparelho).
+  EstadoDemo get estado => _estado;
 
   void dispose() {
     _timer?.cancel();
@@ -95,6 +116,7 @@ class DemoLavanderonRepository implements LavanderonRepository {
 
   /// Roda a rotina de cada minuto simulado ainda não processado.
   bool _processar() {
+    if (!_e.inicializado) return false;
     final alvo = _e.relogio.alvoTick();
     final escopoAnterior = _e.escopoId;
     var mudou = false;
@@ -182,6 +204,21 @@ class DemoLavanderonRepository implements LavanderonRepository {
         return calc();
       }, _e.mudancas.stream);
 
+  /// Ação nº 1 de cada época da fila: carrega o cadastro do condomínio.
+  Future<void> inicializar(DefinicaoCondominio d) => _acao(() {
+        if (_e.inicializado) {
+          throw const AppErro('JA_INICIALIZADO',
+              'Este condomínio já foi inicializado nesta fila.');
+        }
+        popularDeDefinicao(_e, d);
+      });
+
+  /// Depois de carregar uma foto ou o cache, recalcula as telas.
+  void estadoRestaurado() {
+    _assinatura = _d.assinatura();
+    _e.notificar();
+  }
+
   // ---------------------------------------------------------------- Leitura
 
   @override
@@ -192,6 +229,13 @@ class DemoLavanderonRepository implements LavanderonRepository {
 
   @override
   Stream<List<Maquina>> maquinas() => _viva(() => List.unmodifiable(_d.maquinas()));
+
+  @override
+  Stream<InfoCondominio> condominio() => _viva(() => _e.info);
+
+  @override
+  Stream<List<PedidoAcesso>> pedidosAcesso() =>
+      _viva(() => List.unmodifiable(_e.pedidos));
 
   @override
   Stream<List<Reserva>> reservasDoApto(String aptoId) => _viva(() =>
@@ -298,20 +342,10 @@ class DemoLavanderonRepository implements LavanderonRepository {
 
   // ------------------------------------------------------------ Entrar
 
-  /// Valida o formato Vision: 101–620, final de 01 a 20. Devolve o id.
-  String _validarApto(String entrada) {
-    final digitos = entrada.replaceAll(RegExp(r'\D'), '');
-    const erro = AppErro('APTO_INEXISTENTE',
-        'Esse número não existe no prédio (101 a 120, 201 a 220 … 601 a 620).');
-    if (digitos.length != 3) throw erro;
-    final n = int.parse(digitos);
-    final andar = n ~/ 100;
-    final fim = n % 100;
-    if (andar < 1 || andar > 6 || fim < 1 || fim > 20) throw erro;
-    final a = _e.apartamentos.firstWhereOrNull((a) => a.id == digitos);
-    if (a == null || !a.existe) throw erro;
-    return digitos;
-  }
+  /// Procura o apartamento na lista do condomínio ("302", "A-101", "a 101"
+  /// valem o mesmo). Devolve o id interno.
+  String _validarApto(String entrada) =>
+      (_e.aptoPorRotulo(entrada) ?? (throw EstadoDemo.aptoInexistente)).id;
 
   @override
   Future<Morador> entrar(String apto, String nome) async {
@@ -351,19 +385,33 @@ class DemoLavanderonRepository implements LavanderonRepository {
 
   @override
   Future<void> pedirAcesso(String apto, String nome, String? obs) =>
-      _acao(() {
-        final id = _validarApto(apto);
-        if (nome.trim().isEmpty) {
-          throw const AppErro('LOGIN_INVALIDO', 'Informe o seu nome.');
-        }
-        _e.pedidos.add(PedidoAcesso(id, nome.trim(), obs, _e.agora));
-        _e.avisar(
-          'sindico',
-          'Pedido de acesso',
-          '${nome.trim()} (Ap $id) pediu acesso ao CicloCerto.${obs != null && obs.trim().isNotEmpty ? ' Obs.: ${obs.trim()}' : ''}',
-          CategoriaAviso.sistema,
-        );
-      });
+      _acao(() => _moradores.pedir(apto, nome, obs));
+
+  // ------------------------------------------------------------- Moradores
+
+  @override
+  Future<Morador> cadastrarMorador(String apto, String nome) =>
+      _acao(() => _moradores.cadastrar(apto, nome));
+
+  @override
+  Future<void> editarMorador(String id, String nome) =>
+      _acao(() => _moradores.editar(id, nome));
+
+  @override
+  Future<void> removerMorador(String id) =>
+      _acao(() => _moradores.remover(id));
+
+  @override
+  Future<void> aprovarPedido(String pedidoId) =>
+      _acao(() => _moradores.aprovar(pedidoId));
+
+  @override
+  Future<void> recusarPedido(String pedidoId) =>
+      _acao(() => _moradores.recusar(pedidoId));
+
+  @override
+  Future<ResultadoImportacao> importarMoradores(String texto) =>
+      _acao(() => _moradores.importar(texto));
 
   // ------------------------------------------------------ Ações: morador
 

@@ -20,6 +20,13 @@ class MaisTela extends ConsumerWidget {
     if (m == null) return const SizedBox();
     final avisos = ref.watch(avisosProvider(m.aptoId)).value ?? const <Aviso>[];
     final naoLidos = avisos.where((a) => !a.lido).length;
+    final apto = (ref.watch(apartamentosProvider).value ?? const <Apartamento>[]).firstWhereOrNull((a) => a.id == m.aptoId);
+    final conta = ref.watch(contaEquipeProvider);
+    final ondeMora = [
+      'Apartamento ${apto?.rotulo ?? m.aptoId}',
+      if (apto?.bloco != null) 'Bloco ${apto!.bloco}',
+      if ((apto?.andar ?? 0) > 0) '${apto!.andar}º andar',
+    ].join(' · ');
     final itens = [
       (Icons.event_note_rounded, 'Minhas reservas', 'Próximas reservas do apartamento', '/m/reservas', 0),
       (Icons.history_rounded, 'Histórico', 'Lavagens e secagens, com resumo do mês', '/m/historico', 0),
@@ -37,7 +44,7 @@ class MaisTela extends ConsumerWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(m.nome, style: Theme.of(context).textTheme.titleLarge),
-              Text('Apartamento ${m.aptoId} · ${m.aptoId.substring(0, 1)}º andar', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+              Text(ondeMora, style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
             ]),
           ),
           OutlinedButton.icon(
@@ -78,6 +85,16 @@ class MaisTela extends ConsumerWidget {
           Text('Guardamos só o número do apartamento e o primeiro nome. Outros moradores veem apenas o número do apartamento nas reservas, nunca o nome. Fale com o síndico para corrigir ou excluir seus dados.', style: TextStyle(color: Cores.textoSuave, fontSize: 13.5)),
         ]),
       ),
+      if (conta != null) ...[
+        const SizedBox(height: 12),
+        Center(
+          child: TextButton.icon(
+            onPressed: () => conta.trocarCondominio(),
+            icon: const Icon(Icons.swap_horiz_rounded),
+            label: const Text('Trocar de condomínio neste aparelho'),
+          ),
+        ),
+      ],
     ]);
   }
 }
@@ -87,7 +104,7 @@ class MinhasReservasTela extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final lista = (ref.watch(reservasDoAptoProvider(m.aptoId)).value ?? const <Reserva>[])
         .where((r) => (r.status == StatusReserva.agendada || r.status == StatusReserva.emUso || r.status == StatusReserva.precisaAcao) && r.fim.isAfter(agora))
         .sortedBy((r) => r.inicio);
@@ -109,7 +126,7 @@ class _HistoricoTelaState extends ConsumerState<HistoricoTela> {
   @override
   Widget build(BuildContext context) {
     final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final todas = (ref.watch(reservasDoAptoProvider(m.aptoId)).value ?? const <Reserva>[])
         .where((r) => r.status != StatusReserva.agendada && r.status != StatusReserva.emUso && r.status != StatusReserva.precisaAcao)
         .where((r) => !_soMinhas || r.criadaPorNome == m.nome)
@@ -122,7 +139,7 @@ class _HistoricoTelaState extends ConsumerState<HistoricoTela> {
     final taxa = (concl.length + noShow) == 0 ? 100 : (concl.length * 100 / (concl.length + noShow)).round();
     final maisUsada = groupBy(concl, (Reserva r) => r.maquinaNome).entries.sortedBy<num>((e) => -e.value.length).firstOrNull?.key ?? '—';
     final horario = groupBy(concl, (Reserva r) => r.inicio.hour).entries.sortedBy<num>((e) => -e.value.length).firstOrNull?.key;
-    final porMes = groupBy(todas, (Reserva r) => DateTime(r.inicio.year, r.inicio.month));
+    final porMes = groupBy(todas, (Reserva r) => dataComo(r.inicio, r.inicio.year, r.inicio.month));
 
     return PaginaMorador(titulo: 'Histórico', voltar: true, acoes: [
       FilterChip(label: const Text('Só as minhas'), selected: _soMinhas, onSelected: (v) => setState(() => _soMinhas = v)),
@@ -173,7 +190,7 @@ class AvisosTela extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final lista = (ref.watch(avisosProvider(m.aptoId)).value ?? const <Aviso>[]).sortedBy((a) => a.criadoEm).reversed.toList();
     final repo = ref.read(lavanderonRepositoryProvider);
     return PaginaMorador(
@@ -252,7 +269,7 @@ class OcorrenciasMoradorTela extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final lista = (ref.watch(ocorrenciasProvider).value ?? const <Ocorrencia>[]).where((o) => o.relatorApto == m.aptoId).sortedBy((o) => o.criadaEm).reversed.toList();
     return PaginaMorador(titulo: 'Minhas ocorrências', voltar: true, filhos: [
       if (lista.isEmpty) const EstadoVazio(icone: Icons.assignment_turned_in_rounded, titulo: 'Nada relatado', texto: 'Quando você relatar um problema, ele aparece aqui com a resposta do síndico.'),

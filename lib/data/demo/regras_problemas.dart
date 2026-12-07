@@ -37,7 +37,7 @@ class RegrasProblemas {
     if (minutos >= noturnoDe) {
       return dia.add(Duration(days: 1, hours: hAte, minutes: mAte));
     }
-    return DateTime(agora.year, agora.month, agora.day, 23, 59);
+    return dataComo(agora, agora.year, agora.month, agora.day, 23, 59);
   }
 
   /// RN-13: realoca (ou marca "precisa de ação") as reservas agendadas da

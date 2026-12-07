@@ -37,7 +37,13 @@ class _EntradaTelaState extends ConsumerState<EntradaTela> {
   @override
   Widget build(BuildContext context) {
     final largo = MediaQuery.sizeOf(context).width >= 900;
+    final info = ref.watch(condominioProvider).value;
+    final aptos = ref.watch(apartamentosProvider).value ?? const <Apartamento>[];
+    final conta = ref.watch(contaEquipeProvider);
     final formulario = _Formulario(
+      info: info,
+      aptos: aptos,
+      conta: conta,
       modo: _modo,
       onModo: (m) => setState(() => _modo = m),
       apto: _apto,
@@ -61,7 +67,7 @@ class _EntradaTelaState extends ConsumerState<EntradaTela> {
       return Scaffold(
         body: SafeArea(
           child: ListView(padding: const EdgeInsets.fromLTRB(22, 28, 22, 40), children: [
-            const LogoCicloCerto(altura: 34, comAssinatura: true),
+            LogoCicloCerto(altura: 34, assinatura: info?.assinatura),
             const SizedBox(height: 22),
             Text('Reserve a máquina, confirme o uso e saiba quando sua roupa fica pronta.',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Cores.textoSuave, fontWeight: FontWeight.w600)),
@@ -74,7 +80,7 @@ class _EntradaTelaState extends ConsumerState<EntradaTela> {
 
     return Scaffold(
       body: Row(children: [
-        Expanded(flex: 5, child: const _Hero()),
+        Expanded(flex: 5, child: _Hero(info: info, maquinas: ref.watch(maquinasProvider).value ?? const [])),
         Expanded(
           flex: 4,
           child: Center(
@@ -90,19 +96,29 @@ class _EntradaTelaState extends ConsumerState<EntradaTela> {
 }
 
 class _Hero extends StatelessWidget {
-  const _Hero();
+  const _Hero({required this.info, required this.maquinas});
+  final InfoCondominio? info;
+  final List<Maquina> maquinas;
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final lav = maquinas.where((m) => m.tipo == TipoMaquina.lavadora).length;
+    final sec = maquinas.length - lav;
+    String qtd(int n, String um, String varios) => n == 1 ? '1 $um' : '$n $varios';
+    final rodape = [
+      if (info?.demonstracao ?? true) 'Demonstração com dados fictícios',
+      if (maquinas.isNotEmpty) '${qtd(lav, 'lavadora', 'lavadoras')} e ${qtd(sec, 'secadora', 'secadoras')}',
+      'aberta 24 h',
+    ].join(' · ');
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0B3C8C), Color(0xFF0D47A1), Color(0xFF0E7FA8)]),
       ),
       padding: const EdgeInsets.fromLTRB(56, 52, 56, 52),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const LogoCicloCerto(altura: 36, claro: true, comAssinatura: true),
+        LogoCicloCerto(altura: 36, claro: true, assinatura: info?.assinatura),
         const Spacer(),
-        Text('A lavanderia do Vision,\nsem surpresas.', style: t.displaySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w900, height: 1.1, letterSpacing: -1)),
+        Text('A lavanderia do ${info?.nomeCurto ?? 'condomínio'},\nsem surpresas.', style: t.displaySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w900, height: 1.1, letterSpacing: -1)),
         const SizedBox(height: 18),
         Text('Veja o que está livre agora, reserve em 3 toques e receba um aviso quando a sua roupa estiver pronta. Funciona no celular, no computador e no tablet da lavanderia.',
             style: t.titleMedium?.copyWith(color: Colors.white.withValues(alpha: 0.85), fontWeight: FontWeight.w600, height: 1.45)),
@@ -114,7 +130,7 @@ class _Hero extends StatelessWidget {
           _Destaque(Icons.inventory_2_rounded, 'Aviso de roupa retirada'),
         ]),
         const Spacer(),
-        Text('Demonstração com dados fictícios · 6 lavadoras e 6 secadoras · aberta 24 h',
+        Text(rodape,
             style: t.bodySmall?.copyWith(color: Colors.white60, fontWeight: FontWeight.w700)),
       ]),
     );
@@ -139,6 +155,9 @@ class _Destaque extends StatelessWidget {
 
 class _Formulario extends StatelessWidget {
   const _Formulario({
+    required this.info,
+    required this.aptos,
+    required this.conta,
     required this.modo,
     required this.onModo,
     required this.apto,
@@ -148,6 +167,11 @@ class _Formulario extends StatelessWidget {
     required this.onSindico,
     required this.onTablet,
   });
+  final InfoCondominio? info;
+  final List<Apartamento> aptos;
+
+  /// Login de verdade da equipe (versão nuvem); `null` na demonstração.
+  final ContaEquipe? conta;
   final _Modo modo;
   final ValueChanged<_Modo> onModo;
   final TextEditingController apto, nome;
@@ -186,12 +210,26 @@ class _Formulario extends StatelessWidget {
     ]);
   }
 
-  List<Widget> _morador(BuildContext context) => [
+  List<Widget> _morador(BuildContext context) {
+    // Prédio só com números (Vision): teclado numérico. Com blocos ou casas,
+    // o campo aceita letras ("A-101", "Casa 7").
+    final existentes = aptos.where((a) => a.existe).toList();
+    final soNumeros = existentes.every((a) => RegExp(r'^\d+$').hasMatch(a.rotulo));
+    final maior = existentes.fold<int>(0, (n, a) => a.rotulo.length > n ? a.rotulo.length : n);
+    final exemplo = existentes.isEmpty ? '302' : existentes[existentes.length ~/ 2].rotulo;
+    return [
         TextField(
           controller: apto,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
-          decoration: const InputDecoration(labelText: 'Número do apartamento', hintText: 'Ex.: 302', prefixIcon: Icon(Icons.apartment_rounded)),
+          keyboardType: soNumeros ? TextInputType.number : TextInputType.text,
+          textCapitalization: TextCapitalization.characters,
+          inputFormatters: soNumeros
+              ? [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(maior == 0 ? 3 : maior)]
+              : [LengthLimitingTextInputFormatter(20)],
+          decoration: InputDecoration(
+            labelText: soNumeros ? 'Número do apartamento' : 'Apartamento${(info?.temBlocos ?? false) ? ' (com o bloco)' : ''}',
+            hintText: 'Ex.: $exemplo',
+            prefixIcon: const Icon(Icons.apartment_rounded),
+          ),
         ),
         const SizedBox(height: 14),
         TextField(
@@ -206,6 +244,7 @@ class _Formulario extends StatelessWidget {
         Center(
           child: TextButton(onPressed: () => _pedirAcesso(context), child: const Text('Não tenho cadastro: pedir acesso ao síndico')),
         ),
+        if (info?.demonstracao ?? true) ...[
         const SizedBox(height: 18),
         CartaoBase(
           cor: Cores.fundoDe(Cores.agua),
@@ -224,9 +263,13 @@ class _Formulario extends StatelessWidget {
             ]),
           ]),
         ),
+        ],
       ];
+  }
 
-  List<Widget> _sindico(BuildContext context) => [
+  List<Widget> _sindico(BuildContext context) => conta != null
+      ? [_LoginEquipe(conta: conta!)]
+      : [
         const _Explicacao(
           icone: Icons.admin_panel_settings_rounded,
           titulo: 'Área do síndico',
@@ -283,6 +326,72 @@ class _Formulario extends StatelessWidget {
       }),
     );
   }
+}
+
+/// E-mail e senha da equipe (versão nuvem).
+class _LoginEquipe extends StatefulWidget {
+  const _LoginEquipe({required this.conta});
+  final ContaEquipe conta;
+  @override
+  State<_LoginEquipe> createState() => _LoginEquipeState();
+}
+
+class _LoginEquipeState extends State<_LoginEquipe> {
+  final _email = TextEditingController();
+  final _senha = TextEditingController();
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _senha.dispose();
+    super.dispose();
+  }
+
+  Future<void> _entrar() => widget.conta.entrar(_email.text, _senha.text);
+
+  Future<void> _esqueci() async {
+    if (!_email.text.contains('@')) {
+      throw const AppErro('EMAIL', 'Digite o seu e-mail acima e toque de novo em "Esqueci a senha".');
+    }
+    await widget.conta.esqueciSenha(_email.text);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const _Explicacao(
+          icone: Icons.admin_panel_settings_rounded,
+          titulo: 'Equipe do condomínio',
+          texto: 'Síndico, subsíndicos, zelador e conselho entram com o e-mail cadastrado e a senha.',
+        ),
+        const SizedBox(height: 18),
+        TextField(
+          controller: _email,
+          keyboardType: TextInputType.emailAddress,
+          autocorrect: false,
+          autofillHints: const [AutofillHints.email],
+          decoration: const InputDecoration(labelText: 'E-mail', prefixIcon: Icon(Icons.alternate_email_rounded)),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _senha,
+          obscureText: true,
+          autofillHints: const [AutofillHints.password],
+          onSubmitted: (_) => _entrar(),
+          decoration: const InputDecoration(labelText: 'Senha', prefixIcon: Icon(Icons.lock_rounded)),
+        ),
+        const SizedBox(height: 18),
+        BotaoAcao(rotulo: 'Entrar', icone: Icons.login_rounded, onPressed: _entrar),
+        const SizedBox(height: 8),
+        Center(
+          child: BotaoAcao(
+            rotulo: 'Esqueci a senha',
+            expandir: false,
+            estilo: EstiloBotao.texto,
+            onPressed: _esqueci,
+            sucesso: 'Enviamos um e-mail para criar uma senha nova.',
+          ),
+        ),
+      ]);
 }
 
 class _Explicacao extends StatelessWidget {

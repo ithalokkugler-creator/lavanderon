@@ -318,7 +318,7 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
   @override
   Widget build(BuildContext context) {
     final ctx = ref.watch(contextoAcaoProvider);
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     return FutureBuilder<InfoRoupaMaquina>(
       future: _info,
       builder: (context, snap) {

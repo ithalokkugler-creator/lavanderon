@@ -52,9 +52,10 @@ void popularSeedVision(EstadoDemo e) {
   final agora = e.relogio.inicio;
   final hoje = inicioDoDia(agora);
   DateTime t(int dia, int h, [int m = 0]) =>
-      DateTime(hoje.year, hoje.month, hoje.day + dia, h, m);
+      dataComo(hoje, hoje.year, hoje.month, hoje.day + dia, h, m);
 
   e.config = const ConfigRegras();
+  e.exemplo = 'vision';
 
   // ------------------------------------------------------ Apartamentos
   for (var andar = 1; andar <= 6; andar++) {
@@ -108,7 +109,7 @@ void popularSeedVision(EstadoDemo e) {
   e.maquinas['lav5'] = e.maquinas['lav5']!.copyWith(
     status: StatusMaquina.bloqueadaHoje,
     motivoIndisponivel: 'Não centrifuga',
-    indisponivelAte: DateTime(hoje.year, hoje.month, hoje.day, 23, 59),
+    indisponivelAte: dataComo(hoje, hoje.year, hoje.month, hoje.day, 23, 59),
   );
   e.maquinas['sec5'] = e.maquinas['sec5']!.copyWith(
     status: StatusMaquina.manutencao,
@@ -614,8 +615,8 @@ void popularSeedVision(EstadoDemo e) {
     ..add('lembrete:${rLav3.id}');
 
   e.moradorAtualId = null;
-  e.ultimoTick = DateTime(
-      agora.year, agora.month, agora.day, agora.hour, agora.minute);
+  e.ultimoTick = dataComo(
+      agora, agora.year, agora.month, agora.day, agora.hour, agora.minute);
 }
 
 /// Adaptador para usar o gerador determinístico em `List.shuffle`.

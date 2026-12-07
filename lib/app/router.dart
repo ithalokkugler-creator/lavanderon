@@ -12,9 +12,23 @@ import '../ui/telas/morador/reserva_tela.dart';
 import '../ui/telas/morador/reservar_tela.dart';
 import '../ui/telas/morador/shell_morador.dart';
 import '../ui/telas/sindico/sindico_gestao.dart';
+import '../ui/telas/sindico/sindico_moradores.dart';
 import '../ui/telas/sindico/sindico_operacao.dart';
 import '../ui/telas/sindico/sindico_shell.dart';
 import '../ui/telas/tablet/tablet_tela.dart';
+
+/// Permissão que cada tela da área do síndico exige (painel, máquinas e
+/// ocorrências: toda a equipe vê; as ações dentro delas são conferidas pelas
+/// regras do Firestore).
+String? permissaoDaRota(String rota) => switch (rota) {
+      '/sindico/agenda' => Permissoes.agendaVer,
+      '/sindico/apartamentos' => Permissoes.apartamentosSuspender,
+      '/sindico/moradores' => Permissoes.moradoresGerenciar,
+      '/sindico/comunicados' => Permissoes.comunicadosPublicar,
+      '/sindico/estatisticas' => Permissoes.estatisticasVer,
+      '/sindico/config' => Permissoes.regrasEditar,
+      _ => null,
+    };
 
 /// Rotas do CicloCerto. Usa a estratégia de URL com "#" (padrão do Flutter Web),
 /// que funciona no GitHub Pages sem configuração de servidor.
@@ -31,9 +45,14 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final s = ref.read(sessaoProvider);
       final p = state.uri.path;
-      if (p == '/' || p.isEmpty) return '/entrar';
+      final equipe = s.perfil == Perfil.sindico && s.adminNome != null;
+      if (p == '/' || p.isEmpty) return equipe ? '/sindico/painel' : '/entrar';
+      // Equipe logada com e-mail (nuvem) vai direto ao painel.
+      if (p == '/entrar' && equipe && s.membro != null) return '/sindico/painel';
       if (p.startsWith('/m/') && (s.perfil != Perfil.morador || s.morador == null)) return '/entrar';
-      if (p.startsWith('/sindico') && (s.perfil != Perfil.sindico || s.adminNome == null)) return '/entrar';
+      if (p.startsWith('/sindico') && !equipe) return '/entrar';
+      final exigida = permissaoDaRota(p);
+      if (exigida != null && !s.pode(exigida)) return '/sindico/painel';
       if (p.startsWith('/tablet') && s.perfil != Perfil.tablet) return '/entrar';
       return null;
     },
@@ -74,6 +93,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/sindico/maquinas', pageBuilder: (_, s) => semTransicao(const MaquinasSindicoTela(), s)),
           GoRoute(path: '/sindico/ocorrencias', pageBuilder: (_, s) => semTransicao(const OcorrenciasSindicoTela(), s)),
           GoRoute(path: '/sindico/apartamentos', pageBuilder: (_, s) => semTransicao(const ApartamentosSindicoTela(), s)),
+          GoRoute(path: '/sindico/moradores', pageBuilder: (_, s) => semTransicao(const MoradoresSindicoTela(), s)),
           GoRoute(path: '/sindico/comunicados', pageBuilder: (_, s) => semTransicao(const ComunicadosSindicoTela(), s)),
           GoRoute(path: '/sindico/estatisticas', pageBuilder: (_, s) => semTransicao(const EstatisticasSindicoTela(), s)),
           GoRoute(path: '/sindico/config', pageBuilder: (_, s) => semTransicao(const ConfigSindicoTela(), s)),

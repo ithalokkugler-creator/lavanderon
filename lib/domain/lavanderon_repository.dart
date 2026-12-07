@@ -19,6 +19,12 @@ abstract class LavanderonRepository {
 
   Stream<List<Maquina>> maquinas();
 
+  /// Nome, fuso, recursos e travas do condomínio aberto.
+  Stream<InfoCondominio> condominio();
+
+  /// Pedidos de acesso ainda sem resposta (mais antigos primeiro).
+  Stream<List<PedidoAcesso>> pedidosAcesso();
+
   /// Mais recentes primeiro.
   Stream<List<Reserva>> reservasDoApto(String aptoId);
   Stream<List<Reserva>> reservasDoDia(DateTime dia);
@@ -187,6 +193,21 @@ abstract class LavanderonRepository {
       {String? resposta});
   Future<void> enviarAvisoConduta(String ocorrenciaId);
   Future<void> definirAptoAtivo(String aptoId, bool ativo);
+
+  // ------------------------------------------- Moradores (moradores.gerenciar)
+
+  /// Cadastra um morador. [apto] é como o síndico digitou ("302", "A-101").
+  Future<Morador> cadastrarMorador(String apto, String nome);
+  Future<void> editarMorador(String id, String nome);
+  Future<void> removerMorador(String id);
+
+  /// Aprova o pedido: cadastra a pessoa e avisa o apartamento.
+  Future<void> aprovarPedido(String pedidoId);
+  Future<void> recusarPedido(String pedidoId);
+
+  /// Uma pessoa por linha: "apartamento;primeiro nome" (também aceita
+  /// tabulação ou vírgula, como sai ao copiar de uma planilha).
+  Future<ResultadoImportacao> importarMoradores(String texto);
   Future<void> publicarNoticia({
     required String titulo,
     required String corpo,

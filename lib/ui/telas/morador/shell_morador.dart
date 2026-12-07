@@ -75,7 +75,7 @@ class ShellMorador extends ConsumerWidget {
           child: SafeArea(
             child: Column(children: [
               const SizedBox(height: 22),
-              extendido ? const Padding(padding: EdgeInsets.symmetric(horizontal: 22), child: Align(alignment: Alignment.centerLeft, child: LogoCicloCerto(altura: 26, comAssinatura: true))) : const PortaLogo(tamanho: 40),
+              extendido ? Padding(padding: const EdgeInsets.symmetric(horizontal: 22), child: Align(alignment: Alignment.centerLeft, child: LogoCicloCerto(altura: 26, assinatura: ref.watch(condominioProvider).value?.assinatura))) : const PortaLogo(tamanho: 40),
               const SizedBox(height: 26),
               for (var k = 0; k < _abas.length; k++)
                 _ItemMenu(

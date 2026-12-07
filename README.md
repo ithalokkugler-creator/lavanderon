@@ -201,6 +201,10 @@ emuladores diretamente. Detalhes, cobertura das regras de negócio
 e o mapeamento para Cloud Functions estão em
 [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
+A plataforma multicondomínio (Fase 0: condomínio por link, login da equipe,
+moradores, fotos da fila e regras por condomínio) está em
+[`docs/PLATAFORMA.md`](docs/PLATAFORMA.md).
+
 ## Evolução da integração Firebase
 
 A fase local cobre login, agenda, reservas, operação da lavanderia, conteúdo e

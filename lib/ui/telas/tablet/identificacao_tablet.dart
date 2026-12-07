@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,7 +6,8 @@ import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../widgets/base.dart';
 
-/// Identificação rápida no tablet: andar → final → primeiro nome (seção 7.5).
+/// Identificação rápida no tablet: (bloco →) andar → apartamento → primeiro
+/// nome (seção 7.5). Os passos saem da estrutura do condomínio.
 Future<Morador?> mostrarIdentificacaoTablet(BuildContext context) => showDialog<Morador>(
       context: context,
       barrierDismissible: true,
@@ -19,11 +21,21 @@ class _Identificacao extends ConsumerStatefulWidget {
 }
 
 class _IdentificacaoState extends ConsumerState<_Identificacao> {
+  /// Escolhas feitas até aqui. `''` = condomínio sem blocos.
+  String? _bloco;
   int? _andar;
   String? _apto;
   final _nome = TextEditingController();
+  final _busca = TextEditingController();
   String? _erro;
   bool _ocupado = false;
+
+  @override
+  void dispose() {
+    _nome.dispose();
+    _busca.dispose();
+    super.dispose();
+  }
 
   Future<void> _entrar() async {
     if (_apto == null || _nome.text.trim().isEmpty) return;
@@ -43,36 +55,82 @@ class _IdentificacaoState extends ConsumerState<_Identificacao> {
 
   @override
   Widget build(BuildContext context) {
-    final aptos = ref.watch(apartamentosProvider).value ?? const <Apartamento>[];
+    final todos = (ref.watch(apartamentosProvider).value ?? const <Apartamento>[]).toList()
+      ..sort((a, b) => a.ordem != b.ordem ? a.ordem.compareTo(b.ordem) : a.id.compareTo(b.id));
     final t = Theme.of(context).textTheme;
-    final passo = _andar == null ? 1 : (_apto == null ? 2 : 3);
+
+    // Passos montados pela estrutura: bloco (se houver mais de um) → andar
+    // (se houver andares) → apartamento → nome. Casas: lista com busca.
+    final blocos = todos.map((a) => a.bloco ?? '').toSet().toList()..sort();
+    final temBlocos = blocos.length > 1;
+    final bloco = temBlocos ? _bloco : (blocos.isEmpty ? '' : blocos.first);
+    final doBloco = todos.where((a) => (a.bloco ?? '') == bloco).toList();
+    final andares = doBloco.map((a) => a.andar).where((n) => n > 0).toSet().toList()..sort();
+    final porAndar = andares.isNotEmpty && doBloco.every((a) => a.andar > 0);
+    final noAndar = porAndar ? doBloco.where((a) => a.andar == _andar).toList() : doBloco;
+
+    final passos = [if (temBlocos) 'bloco', if (porAndar) 'andar', 'apto', 'nome'];
+    final atual = _apto != null
+        ? 'nome'
+        : (temBlocos && _bloco == null)
+            ? 'bloco'
+            : (porAndar && _andar == null)
+                ? 'andar'
+                : 'apto';
+    final passo = passos.indexOf(atual) + 1;
+    final rotuloApto = todos.firstWhereOrNull((a) => a.id == _apto)?.rotulo ?? _apto;
+
+    void voltar() => setState(() {
+          _erro = null;
+          switch (atual) {
+            case 'nome':
+              _apto = null;
+            case 'apto':
+              if (porAndar) {
+                _andar = null;
+              } else {
+                _bloco = null;
+              }
+            case 'andar':
+              _bloco = null;
+          }
+        });
+
+    final filtro = _busca.text.trim().toLowerCase();
+    final listaApto = noAndar.where((a) => filtro.isEmpty || a.rotulo.toLowerCase().contains(filtro)).toList();
+
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 720),
       child: Padding(
         padding: const EdgeInsets.all(28),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            if (passo > 1)
-              IconButton(
-                onPressed: () => setState(() {
-                  if (passo == 3) {
-                    _apto = null;
-                  } else {
-                    _andar = null;
-                  }
-                  _erro = null;
-                }),
-                icon: const Icon(Icons.arrow_back_rounded),
-              ),
+            if (passo > 1) IconButton(onPressed: voltar, icon: const Icon(Icons.arrow_back_rounded)),
             Expanded(
-              child: Text(switch (passo) { 1 => 'Qual o seu andar?', 2 => 'Qual o final do apartamento?', _ => 'Apartamento $_apto: seu primeiro nome' }, style: t.headlineSmall),
+              child: Text(switch (atual) {
+                'bloco' => 'Qual o seu bloco?',
+                'andar' => 'Qual o seu andar?',
+                'apto' => porAndar ? 'Qual o seu apartamento?' : 'Qual a sua unidade?',
+                _ => 'Apartamento $rotuloApto: seu primeiro nome',
+              }, style: t.headlineSmall),
             ),
             IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
           ]),
           const SizedBox(height: 6),
-          Text('Passo $passo de 3 · nada fica salvo neste tablet', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+          Text('Passo $passo de ${passos.length} · nada fica salvo neste tablet', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
           const SizedBox(height: 22),
-          if (passo == 1)
+          if (atual == 'bloco')
+            GridView.count(
+              shrinkWrap: true,
+              crossAxisCount: 4,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 1.8,
+              children: [
+                for (final b in blocos) _Tecla(texto: b, sub: 'bloco', onTap: () => setState(() => _bloco = b)),
+              ],
+            ),
+          if (atual == 'andar')
             GridView.count(
               shrinkWrap: true,
               crossAxisCount: 3,
@@ -80,33 +138,39 @@ class _IdentificacaoState extends ConsumerState<_Identificacao> {
               crossAxisSpacing: 12,
               childAspectRatio: 2.2,
               children: [
-                for (var a = 1; a <= 6; a++)
-                  _Tecla(texto: '$aº', sub: 'andar', onTap: () => setState(() => _andar = a)),
+                for (final a in andares) _Tecla(texto: '$aº', sub: 'andar', onTap: () => setState(() => _andar = a)),
               ],
             ),
-          if (passo == 2)
-            GridView.count(
-              shrinkWrap: true,
-              crossAxisCount: 5,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.6,
-              children: [
-                for (var f = 1; f <= 20; f++)
-                  Builder(builder: (_) {
-                    final id = '$_andar${f.toString().padLeft(2, '0')}';
-                    final ap = aptos.where((x) => x.id == id).firstOrNull;
-                    final existe = ap?.existe ?? true;
-                    return _Tecla(
-                      texto: id,
-                      sub: !existe ? 'não existe' : (ap?.ativo == false ? 'suspenso' : null),
-                      habilitado: existe,
-                      onTap: () => setState(() => _apto = id),
-                    );
-                  }),
-              ],
+          if (atual == 'apto') ...[
+            if (!porAndar && noAndar.length > 20) ...[
+              TextField(
+                controller: _busca,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Buscar'),
+              ),
+              const SizedBox(height: 12),
+            ],
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: GridView.count(
+                shrinkWrap: true,
+                crossAxisCount: 5,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 1.6,
+                children: [
+                  for (final ap in listaApto)
+                    _Tecla(
+                      texto: ap.rotulo,
+                      sub: !ap.existe ? 'não existe' : (ap.ativo ? null : 'suspenso'),
+                      habilitado: ap.existe,
+                      onTap: () => setState(() => _apto = ap.id),
+                    ),
+                ],
+              ),
             ),
-          if (passo == 3) ...[
+          ],
+          if (atual == 'nome') ...[
             TextField(
               controller: _nome,
               autofocus: true,
@@ -124,8 +188,10 @@ class _IdentificacaoState extends ConsumerState<_Identificacao> {
                 label: const Text('Continuar', style: TextStyle(fontSize: 18)),
               ),
             ),
-            const SizedBox(height: 10),
-            const Text('Demonstração: 302 Maria · 410 Carlos · 105 Ana', textAlign: TextAlign.center, style: TextStyle(color: Cores.textoFraco, fontWeight: FontWeight.w700)),
+            if (ref.watch(condominioProvider).value?.demonstracao ?? false) ...[
+              const SizedBox(height: 10),
+              const Text('Demonstração: 302 Maria · 410 Carlos · 105 Ana', textAlign: TextAlign.center, style: TextStyle(color: Cores.textoFraco, fontWeight: FontWeight.w700)),
+            ],
           ],
         ]),
       ),

@@ -122,7 +122,7 @@ class _BotaoDemo extends ConsumerWidget {
   final bool aberto;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     // No celular a aba fica fina e translúcida para não esconder o conteúdo.
     final celular = MediaQuery.sizeOf(context).width < 500;
     const raio = BorderRadius.horizontal(left: Radius.circular(14));
@@ -182,7 +182,7 @@ class _PainelDemo extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.read(lavanderonRepositoryProvider);
-    final agora = ref.watch(agoraProvider).value ?? DateTime.now();
+    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
     final modo = ref.watch(modoTelaProvider);
     final perfil = ref.watch(sessaoProvider).perfil;
     final t = Theme.of(context).textTheme;

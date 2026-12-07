@@ -21,14 +21,6 @@ class Aguardando {
   final DateTime desde;
 }
 
-class PedidoAcesso {
-  const PedidoAcesso(this.apto, this.nome, this.obs, this.em);
-  final String apto;
-  final String nome;
-  final String? obs;
-  final DateTime em;
-}
-
 /// Todo o estado mutável da demo (o "banco de dados" em memória) mais
 /// consultas reutilizadas pelas regras. Não contém regra de negócio de ação.
 class EstadoDemo {
@@ -54,6 +46,19 @@ class EstadoDemo {
   final List<Fechamento> fechamentos = [];
   ConfigRegras config = const ConfigRegras();
 
+  // Cadastro do condomínio (vem da definição; a demo usa o Vision).
+  String nome = 'Condomínio Vision';
+  String nomeCurto = 'Vision';
+  int fusoMinutos = -180;
+  TravasRegras travas = const TravasRegras();
+  Map<String, bool> recursos = Map.of(Recursos.padrao);
+
+  /// `false` enquanto a fila da nuvem não recebeu a ação `inicializar`.
+  bool inicializado = true;
+
+  /// Condomínio de demonstração ("vision"), criado com dados fictícios.
+  String? exemplo;
+
   /// Roupa pronta por máquina (máquina -> quem deve retirar).
   final Map<String, Aguardando> aguardando = {};
 
@@ -74,6 +79,11 @@ class EstadoDemo {
   late DateTime ultimoTick;
 
   int _seq = 0;
+
+  /// Contador dos ids fora da nuvem (vai junto na foto).
+  // ignore: unnecessary_getters_setters
+  int get contadorIds => _seq;
+  set contadorIds(int v) => _seq = v;
 
   /// Versão em nuvem: ids presos a um "escopo" (a ação nº N ou o minuto da
   /// rotina) para que todos os aparelhos gerem os mesmos ids na mesma ordem.
@@ -117,6 +127,13 @@ class EstadoDemo {
     moradores.clear();
     fechamentos.clear();
     config = const ConfigRegras();
+    nome = 'Condomínio Vision';
+    nomeCurto = 'Vision';
+    fusoMinutos = -180;
+    travas = const TravasRegras();
+    recursos = Map.of(Recursos.padrao);
+    inicializado = true;
+    exemplo = null;
     aguardando.clear();
     ocupadaAte.clear();
     flags.clear();
@@ -193,12 +210,35 @@ class EstadoDemo {
 
   Apartamento apto(String id) {
     final a = apartamentos.firstWhereOrNull((a) => a.id == id);
-    if (a == null) {
-      throw const AppErro('APTO_INEXISTENTE',
-          'Esse número não existe no prédio (101 a 120, 201 a 220 … 601 a 620).');
-    }
+    if (a == null) throw aptoInexistente;
     return a;
   }
+
+  static const aptoInexistente = AppErro('APTO_INEXISTENTE',
+      'Esse apartamento não existe neste condomínio. Confira o número (e o bloco, se houver).');
+
+  /// Procura o apartamento como o morador digitou: "a101", "A-101" e
+  /// "A 101" valem o mesmo; no Vision, "302". Devolve null se não existir.
+  Apartamento? aptoPorRotulo(String entrada) {
+    final alvo = normalizarRotulo(entrada);
+    if (alvo.isEmpty) return null;
+    return apartamentos.firstWhereOrNull(
+            (a) => a.existe && normalizarRotulo(a.rotulo) == alvo) ??
+        apartamentos.firstWhereOrNull(
+            (a) => a.existe && normalizarRotulo(a.id) == alvo);
+  }
+
+  bool get temBlocos => apartamentos.any((a) => a.bloco != null);
+
+  InfoCondominio get info => InfoCondominio(
+        nome: nome,
+        nomeCurto: nomeCurto,
+        fusoMinutos: fusoMinutos,
+        temBlocos: temBlocos,
+        recursos: Map.unmodifiable(recursos),
+        travas: travas,
+        demonstracao: exemplo != null,
+      );
 
   bool aptoAtivo(String id) =>
       apartamentos.firstWhereOrNull((a) => a.id == id)?.ativo ?? false;
@@ -277,5 +317,6 @@ class EstadoDemo {
 
   void salvarReserva(Reserva r) => reservas[r.id] = r;
 
-  String nomeApto(String id) => 'Ap $id';
+  String nomeApto(String id) =>
+      'Ap ${apartamentos.firstWhereOrNull((a) => a.id == id)?.rotulo ?? id}';
 }

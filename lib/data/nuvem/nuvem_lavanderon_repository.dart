@@ -1,28 +1,51 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
+import '../../core/armazenamento.dart';
 import '../../domain/app_erro.dart';
 import '../../domain/lavanderon_repository.dart';
 import '../../domain/models/models.dart';
 import '../demo/demo_lavanderon_repository.dart';
+import '../demo/foto_estado.dart';
 import '../demo/relogio_demo.dart';
+import '../demo/seed_definicao.dart';
 
-/// Relógio real. Enquanto o histórico é reprocessado, fica "preso" no
-/// instante de cada ação. A rotina por minuto anda com 30 s de atraso para
-/// que ações de outros aparelhos cheguem antes do minuto ser processado.
+/// Relógio real na HORA DO CONDOMÍNIO. As datas do motor são "hora de
+/// parede" do condomínio guardada em objetos UTC: 14:00 em Manaus vira
+/// `DateTime.utc(…, 14, 0)`, em qualquer aparelho, de qualquer fuso. Assim
+/// "hoje", "semana" e os horários da grade dão igual em todos (item 0.4).
+///
+/// Enquanto o histórico é reprocessado, o relógio fica "preso" no instante
+/// de cada ação. A rotina por minuto anda com 30 s de atraso para que ações
+/// de outros aparelhos cheguem antes do minuto ser processado.
 class RelogioNuvem extends RelogioDemo {
-  RelogioNuvem(DateTime ancora) : super(inicioSimulado: ancora);
+  RelogioNuvem(DateTime ancora, {this.fusoMinutos = -180})
+      : super(inicioSimulado: ancora);
+
+  /// Diferença do condomínio para o UTC (-180 = Brasília).
+  final int fusoMinutos;
 
   DateTime? fixo;
 
+  /// Converte um instante real na hora de parede do condomínio.
+  static DateTime parede(DateTime instante, int fusoMinutos) =>
+      DateTime.fromMillisecondsSinceEpoch(
+          instante.millisecondsSinceEpoch + fusoMinutos * 60000,
+          isUtc: true);
+
+  DateTime get _agoraParede => parede(DateTime.now(), fusoMinutos);
+
   @override
-  DateTime agora() => fixo ?? DateTime.now();
+  DateTime agora() => fixo ?? _agoraParede;
 
   @override
   DateTime alvoTick() =>
-      fixo ?? DateTime.now().subtract(const Duration(seconds: 30));
+      fixo ?? _agoraParede.subtract(const Duration(seconds: 30));
 
   @override
   void avancar(Duration d) {}
@@ -32,7 +55,7 @@ class RelogioNuvem extends RelogioDemo {
 }
 
 /// Versão compartilhada entre aparelhos, que roda no plano GRATUITO do
-/// Firebase (só Firestore + Hosting + login anônimo, sem Cloud Functions).
+/// Firebase (só Firestore + Hosting + login, sem Cloud Functions).
 ///
 /// Como funciona: as regras de negócio são as mesmas da demonstração
 /// (`DemoLavanderonRepository`). Cada ação (reservar, cancelar…) vira um
@@ -41,60 +64,117 @@ class RelogioNuvem extends RelogioDemo {
 /// estado. Se duas pessoas pedirem a mesma máquina ao mesmo tempo, a ação que
 /// ficou em segundo lugar falha em todos os aparelhos, igualmente.
 ///
-/// Firestore:
-///   nuvem/vision                       {epoca, ancora, seq}
-///   nuvem/vision/epocas/{epoca}/acoes  {seq, t, tipo, dados, cliente}
+/// Firestore (um condomínio = uma fila):
+///   nuvem/{condo}                                {epoca, ancora, seq, fusoMinutos}
+///   nuvem/{condo}/epocas/{epoca}/acoes/{seq}     {seq, t, tipo, dados, cliente, autor}
+///   nuvem/{condo}/epocas/{epoca}/fotos/{seq}     estado completo compactado
+///
+/// A ação nº 1 de cada época é `inicializar`, com a definição do condomínio.
+///
+/// Fila curta (item 0.8): o aparelho guarda o estado no navegador e, ao
+/// abrir de novo, pede só as ações novas. Aparelho novo começa da última
+/// foto. A equipe grava uma foto a cada [intervaloFoto] ações.
 ///
 /// Limitação conhecida: a validação roda no aparelho, então quem tiver acesso
-/// técnico poderia gravar ações à mão. Serve para piloto/demonstração; para
-/// produção, a mesma lógica vai para Cloud Functions (plano Blaze).
+/// técnico poderia gravar ações de morador à mão. As regras do Firestore
+/// conferem o vínculo com o condomínio e as permissões da equipe; conferir
+/// cada regra de reserva no servidor é a Fase 2 (plano Blaze).
 class NuvemLavanderonRepository implements LavanderonRepository {
-  NuvemLavanderonRepository._(this._db, this._epoca, DateTime ancora)
-      : _relogio = RelogioNuvem(ancora) {
+  NuvemLavanderonRepository._(
+    this._db,
+    this.condoId,
+    this._epoca,
+    DateTime ancora,
+    int fusoMinutos, {
+    required String Function() autor,
+    required this.podeGravarFoto,
+  })  : _autor = autor, // ignore: prefer_initializing_formals
+        _relogio = RelogioNuvem(ancora, fusoMinutos: fusoMinutos) {
     _relogio.fixo = ancora;
-    _m = DemoLavanderonRepository(relogio: _relogio)
+    _m = DemoLavanderonRepository(relogio: _relogio, vazio: true)
       ..idsDeterministicos = true;
     _ultimoT = ancora;
   }
 
+  /// A cada quantas ações a equipe grava uma foto do estado.
+  static const intervaloFoto = 100;
+
   static final _rand = Random.secure();
-  static String _idAleatorio(int n) => List.generate(
+  static String idAleatorio(int n) => List.generate(
       n, (_) => 'abcdefghijkmnpqrstuvwxyz23456789'[_rand.nextInt(32)]).join();
 
-  /// Conecta, cria o estado inicial se for o primeiro acesso e baixa o
-  /// histórico. Completa quando o estado local está em dia.
-  static Future<NuvemLavanderonRepository> abrir(FirebaseFirestore db) async {
-    final ref = db.collection('nuvem').doc('vision');
-    final meta = await db.runTransaction((tx) async {
-      final s = await tx.get(ref);
-      if (s.exists) return s.data()!;
-      final novo = <String, dynamic>{
-        'epoca': _idAleatorio(10),
-        'ancora': DateTime.now().millisecondsSinceEpoch,
-        'seq': 0,
-      };
-      tx.set(ref, novo);
-      return novo;
-    });
+  static String _chaveCache(String condoId) => 'ciclocerto.fila.$condoId';
+
+  /// Conecta ao condomínio [condoId], carrega o estado (cache do aparelho,
+  /// última foto ou a fila inteira) e fica ouvindo as ações novas.
+  /// Completa quando o estado local está em dia.
+  ///
+  /// [autor] devolve o uid do login atual (vai em cada ação gravada).
+  /// [podeGravarFoto]: equipe ou plataforma (as regras só deixam esses).
+  static Future<NuvemLavanderonRepository> abrir(
+    FirebaseFirestore db,
+    String condoId, {
+    required String Function() autor,
+    bool podeGravarFoto = false,
+  }) async {
+    final DocumentSnapshot<Map<String, dynamic>> s;
+    try {
+      s = await db.collection('nuvem').doc(condoId).get();
+    } on FirebaseException catch (e) {
+      throw _erroFirebase(e);
+    }
+    final meta = s.data();
+    if (meta == null) {
+      throw const AppErro('CONDOMINIO_INEXISTENTE',
+          'Condomínio não encontrado. Confira o código.');
+    }
+    final fuso = (meta['fusoMinutos'] as num?)?.toInt() ?? -180;
     final repo = NuvemLavanderonRepository._(
       db,
+      condoId,
       meta['epoca'] as String,
-      DateTime.fromMillisecondsSinceEpoch(meta['ancora'] as int),
+      RelogioNuvem.parede(
+          DateTime.fromMillisecondsSinceEpoch(meta['ancora'] as int), fuso),
+      fuso,
+      autor: autor,
+      podeGravarFoto: podeGravarFoto,
     );
+    await repo._carregarBase((meta['seq'] as num).toInt());
     await repo._ligar();
+    if (!repo._m.estado.inicializado) {
+      repo.dispose();
+      throw const AppErro('NAO_INICIALIZADO',
+          'Este condomínio ainda não foi preparado. Fale com a CicloCerto.');
+    }
     return repo;
   }
 
+  static AppErro _erroFirebase(FirebaseException e) => switch (e.code) {
+        'permission-denied' => const AppErro('SEM_PERMISSAO',
+            'Você não tem permissão para isso. Se acabou de mudar de conta, saia e entre de novo.'),
+        _ => AppErro('SEM_CONEXAO',
+            'Não foi possível falar com o servidor (${e.code}). Verifique a internet e tente de novo.'),
+      };
+
   final FirebaseFirestore _db;
+  final String condoId;
   final String _epoca;
   final RelogioNuvem _relogio;
+  final String Function() _autor;
+
+  /// Este aparelho grava fotos (equipe ou plataforma logada).
+  bool podeGravarFoto;
   late final DemoLavanderonRepository _m;
-  final String _cliente = _idAleatorio(12);
+  final String _cliente = idAleatorio(12);
 
   DocumentReference<Map<String, dynamic>> get _metaRef =>
-      _db.collection('nuvem').doc('vision');
+      _db.collection('nuvem').doc(condoId);
+  DocumentReference<Map<String, dynamic>> get _epocaRef =>
+      _metaRef.collection('epocas').doc(_epoca);
   CollectionReference<Map<String, dynamic>> get _acoesRef =>
-      _metaRef.collection('epocas').doc(_epoca).collection('acoes');
+      _epocaRef.collection('acoes');
+  CollectionReference<Map<String, dynamic>> get _fotosRef =>
+      _epocaRef.collection('fotos');
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subAcoes;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _subMeta;
@@ -104,27 +184,173 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   int _aplicadas = 0;
   late DateTime _ultimoT;
 
+  /// De onde veio o estado inicial (para diagnóstico e testes).
+  String origemEstado = 'fila';
+
+  /// Quantas ações foram baixadas da nuvem nesta abertura.
+  int acoesBaixadas = 0;
+
   /// Resultado das MINHAS ações já aplicadas (sucesso ou AppErro).
   final Map<int, Future<Object?>> _saidas = {};
   final Map<int, Completer<Future<Object?>>> _esperando = {};
 
   String? _meuMoradorId;
   final _reiniciado = StreamController<void>.broadcast();
+  Timer? _timerCache;
+  bool _vivo = false;
 
-  /// Dispara quando alguém reinicia o piloto (o app deve recarregar).
+  /// Dispara quando a fila é reiniciada (o app deve recarregar).
   Stream<void> get reiniciado => _reiniciado.stream;
+
+  InfoCondominio get info => _m.estado.info;
+
+  // ------------------------------------------------- Estado inicial (0.8)
+
+  /// Tenta o cache do aparelho e depois a última foto. Sem nenhum dos
+  /// dois, o estado começa vazio e a fila é reprocessada desde a ação nº 1.
+  Future<void> _carregarBase(int seqNuvem) async {
+    if (_carregarCache(seqNuvem)) return;
+    try {
+      await _carregarFoto();
+    } catch (e) {
+      debugPrint('CicloCerto: foto não carregada ($e); reprocessando a fila.');
+      _m.estado.limpar();
+      _m.estado.inicializado = false;
+      _aplicadas = 0;
+    }
+  }
+
+  bool _carregarCache(int seqNuvem) {
+    final bruto = lerLocal(_chaveCache(condoId));
+    if (bruto == null) return false;
+    try {
+      final c = jsonDecode(bruto) as Map<String, dynamic>;
+      final seq = (c['seq'] as num).toInt();
+      if (c['epoca'] != _epoca ||
+          c['regras'] != versaoRegras ||
+          seq > seqNuvem) {
+        return false;
+      }
+      estadoDeMapa(_m.estado, FotoCompactada.abrir(base64Decode(c['estado'] as String)));
+      _restaurado(seq, (c['t'] as num).toInt());
+      origemEstado = 'cache';
+      return true;
+    } catch (e) {
+      debugPrint('CicloCerto: cache ignorado ($e).');
+      apagarLocal(_chaveCache(condoId));
+      _m.estado.limpar();
+      _m.estado.inicializado = false;
+      return false;
+    }
+  }
+
+  Future<void> _carregarFoto() async {
+    final q = await _fotosRef.orderBy('seq', descending: true).limit(1).get();
+    if (q.docs.isEmpty) return;
+    final d = q.docs.first;
+    final f = d.data();
+    if (f['regras'] != versaoRegras || f['v'] != versaoFoto) return;
+    final partes = (f['partes'] as num?)?.toInt() ?? 1;
+    final bytes = BytesBuilder(copy: false)..add((f['dados'] as Blob).bytes);
+    for (var i = 1; i < partes; i++) {
+      final p = await d.reference.collection('partes').doc('$i').get();
+      bytes.add((p.data()!['dados'] as Blob).bytes);
+    }
+    estadoDeMapa(_m.estado, FotoCompactada.abrir(bytes.takeBytes()));
+    _restaurado((f['seq'] as num).toInt(), (f['t'] as num).toInt());
+    origemEstado = 'foto';
+  }
+
+  void _restaurado(int seq, int tMs) {
+    _aplicadas = seq;
+    _ultimoT = DateTime.fromMillisecondsSinceEpoch(tMs, isUtc: true);
+    _relogio.fixo = _ultimoT;
+    _m.estadoRestaurado();
+  }
+
+  /// Guarda o estado no aparelho, alguns segundos depois da última mudança.
+  void _agendarCache() {
+    _timerCache?.cancel();
+    _timerCache = Timer(const Duration(seconds: 3), gravarCache);
+  }
+
+  /// Grava agora o estado atual no aparelho (também chamado ao fechar).
+  void gravarCache() {
+    _timerCache?.cancel();
+    if (!_vivo || _aplicadas == 0) return;
+    try {
+      final foto = FotoCompactada.de(estadoParaMapa(_m.estado));
+      final ok = gravarLocal(
+          _chaveCache(condoId),
+          jsonEncode({
+            'epoca': _epoca,
+            'regras': versaoRegras,
+            'seq': _aplicadas,
+            't': _ultimoT.millisecondsSinceEpoch,
+            'estado': base64Encode(foto.bytes),
+          }));
+      if (!ok) apagarLocal(_chaveCache(condoId));
+    } catch (e) {
+      debugPrint('CicloCerto: cache não gravado ($e).');
+    }
+  }
+
+  /// Foto da ação [seq], tirada logo depois de aplicá-la (todos os
+  /// aparelhos chegam exatamente a este estado). Só a equipe grava.
+  Future<void> _gravarFoto(int seq, DateTime t, Map<String, dynamic> estado) async {
+    try {
+      final foto = FotoCompactada.de(estado);
+      final ref = _fotosRef.doc(seq.toString().padLeft(9, '0'));
+      final existente = await ref.get();
+      if (existente.exists) {
+        if (existente.data()?['hash'] != foto.hash) {
+          debugPrint('CicloCerto: ALERTA a foto $seq de $condoId não bate '
+              'com o estado deste aparelho.');
+        }
+        return;
+      }
+      final partes = foto.partes();
+      for (var i = 1; i < partes.length; i++) {
+        await ref.collection('partes').doc('$i').set({'dados': Blob(partes[i])});
+      }
+      // O documento principal por último: quem lê nunca vê foto pela metade.
+      await ref.set({
+        'v': versaoFoto,
+        'regras': versaoRegras,
+        'seq': seq,
+        't': t.millisecondsSinceEpoch,
+        'hash': foto.hash,
+        'partes': partes.length,
+        'tamanho': foto.bytes.length,
+        'autor': _autor(),
+        'criadaEm': FieldValue.serverTimestamp(),
+        'dados': Blob(partes.first),
+      });
+    } catch (e) {
+      debugPrint('CicloCerto: foto $seq não gravada ($e).');
+    }
+  }
+
+  // ---------------------------------------------------------- Fila de ações
 
   Future<void> _ligar() async {
     final pronto = Completer<void>();
     _m.silenciarAvisos = true;
     _m.pausarNotificacoes = true;
-    _subAcoes = _acoesRef.orderBy('seq').snapshots().listen((snap) {
+    _subAcoes = _acoesRef
+        .where('seq', isGreaterThan: _aplicadas)
+        .orderBy('seq')
+        .snapshots()
+        .listen((snap) {
       for (final ch in snap.docChanges) {
         if (ch.type == DocumentChangeType.removed) continue;
         final d = ch.doc.data();
         if (d == null) continue;
-        final seq = d['seq'] as int;
-        if (seq > _aplicadas) _pendentes[seq] = d;
+        final seq = (d['seq'] as num).toInt();
+        if (seq > _aplicadas) {
+          _pendentes[seq] = d;
+          if (!ch.doc.metadata.isFromCache) acoesBaixadas++;
+        }
       }
       _aplicarPendentes();
       if (!pronto.isCompleted && !snap.metadata.isFromCache) {
@@ -132,15 +358,22 @@ class NuvemLavanderonRepository implements LavanderonRepository {
         _m.silenciarAvisos = false;
         _m.pausarNotificacoes = false;
         _m.notificarTudo();
+        _vivo = true;
+        if (acoesBaixadas > 0) _agendarCache();
         pronto.complete();
       }
     }, onError: (Object e, StackTrace s) {
-      if (!pronto.isCompleted) pronto.completeError(e, s);
+      if (!pronto.isCompleted) {
+        pronto.completeError(e is FirebaseException ? _erroFirebase(e) : e, s);
+      }
     });
     _subMeta = _metaRef.snapshots().listen((s) {
       final ep = s.data()?['epoca'];
-      if (ep != null && ep != _epoca) _reiniciado.add(null);
-    });
+      if (ep != null && ep != _epoca) {
+        apagarLocal(_chaveCache(condoId));
+        _reiniciado.add(null);
+      }
+    }, onError: (_) {});
     await pronto.future;
   }
 
@@ -154,9 +387,16 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       _aplicadas = seq;
       algum = true;
       final ts = d['t'];
-      var t = ts is Timestamp ? ts.toDate() : _ultimoT;
+      var t = ts is Timestamp
+          ? RelogioNuvem.parede(ts.toDate(), _relogio.fusoMinutos)
+          : _ultimoT;
       if (t.isBefore(_ultimoT)) t = _ultimoT;
       _ultimoT = t;
+
+      // Foto canônica: a rotina por minuto não passou do instante da ação.
+      final fotoAqui = podeGravarFoto &&
+          seq % intervaloFoto == 0 &&
+          !_m.estado.ultimoTick.isAfter(t);
 
       final fixoAntes = _relogio.fixo;
       _relogio.fixo = t;
@@ -171,6 +411,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
         _m.escopoAcao = null;
         _relogio.fixo = fixoAntes;
       }
+      if (fotoAqui) _gravarFoto(seq, t, estadoParaMapa(_m.estado));
       // Evita "erro não tratado" das ações dos outros.
       saida.then<void>((_) {}, onError: (_) {});
       if (d['cliente'] == _cliente) {
@@ -187,9 +428,10 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       _m.pausarNotificacoes = false;
       if (algum) _m.notificarTudo();
     }
+    if (algum && _vivo) _agendarCache();
   }
 
-  /// Grava a ação na fila global e espera ela ser aplicada aqui.
+  /// Grava a ação na fila do condomínio e espera ela ser aplicada aqui.
   Future<T> _enviar<T>(String tipo, Map<String, dynamic> dados) async {
     final int seq;
     try {
@@ -200,7 +442,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
           throw const AppErro('REINICIADO',
               'O sistema foi reiniciado. Recarregue a página.');
         }
-        final n = (m['seq'] as int) + 1;
+        final n = (m['seq'] as num).toInt() + 1;
         tx.update(_metaRef, {'seq': n});
         tx.set(_acoesRef.doc(n.toString().padLeft(9, '0')), {
           'seq': n,
@@ -208,14 +450,14 @@ class NuvemLavanderonRepository implements LavanderonRepository {
           'tipo': tipo,
           'dados': dados,
           'cliente': _cliente,
+          'autor': _autor(),
         });
         return n;
       });
     } on AppErro {
       rethrow;
     } on FirebaseException catch (e) {
-      throw AppErro('SEM_CONEXAO',
-          'Não foi possível falar com o servidor (${e.code}). Verifique a internet e tente de novo.');
+      throw _erroFirebase(e);
     }
     final pronta = _saidas.remove(seq);
     final saida = pronta ??
@@ -231,14 +473,24 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     return m;
   }
 
-  static DateTime? _data(Object? ms) =>
-      ms is int ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
+  /// Datas vão como milissegundos da hora de parede (veja [RelogioNuvem]).
+  static DateTime? _data(Object? ms) => ms is num
+      ? DateTime.fromMillisecondsSinceEpoch(ms.toInt(), isUtc: true)
+      : null;
   static int? _ms(DateTime? d) => d?.millisecondsSinceEpoch;
 
   /// Reaplica uma ação gravada. Deve ser 100% determinística.
   Future<Object?> _aplicar(String tipo, Map<String, dynamic> d) {
     final m = _m;
     return switch (tipo) {
+      'inicializar' => m.inicializar(DefinicaoCondominio.fromMap(
+          Map<String, dynamic>.from(d['definicao'] as Map))),
+      'cadastrarMorador' => m.cadastrarMorador(d['apto'], d['nome']),
+      'editarMorador' => m.editarMorador(d['id'], d['nome']),
+      'removerMorador' => m.removerMorador(d['id']),
+      'aprovarPedido' => m.aprovarPedido(d['id']),
+      'recusarPedido' => m.recusarPedido(d['id']),
+      'importarMoradores' => m.importarMoradores(d['texto']),
       'pedirAcesso' => m.pedirAcesso(d['apto'], d['nome'], d['obs']),
       'reservar' => m.reservar(
           quem: _morador(d['quem']),
@@ -354,19 +606,59 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     };
   }
 
-  /// Começa o piloto do zero para todos (novos dados de exemplo).
-  Future<void> reiniciarParaTodos() async {
-    await _db.runTransaction((tx) async {
-      await tx.get(_metaRef);
-      tx.set(_metaRef, {
-        'epoca': _idAleatorio(10),
+  /// Documentos de uma fila nova (época nova) já com a ação nº 1,
+  /// `inicializar`. Usado ao criar um condomínio e ao começar do zero.
+  /// Só o dono da plataforma consegue gravar (regras do Firestore).
+  static Future<void> novaEpoca(
+    FirebaseFirestore db,
+    String condoId,
+    DefinicaoCondominio definicao, {
+    required String autor,
+  }) async {
+    final meta = db.collection('nuvem').doc(condoId);
+    final epoca = idAleatorio(10);
+    final lote = db.batch()
+      ..set(meta, {
+        'epoca': epoca,
         'ancora': DateTime.now().millisecondsSinceEpoch,
-        'seq': 0,
-      });
-    });
+        'seq': 1,
+        'fusoMinutos': definicao.fusoMinutos,
+      })
+      ..set(
+          meta
+              .collection('epocas')
+              .doc(epoca)
+              .collection('acoes')
+              .doc(1.toString().padLeft(9, '0')),
+          {
+            'seq': 1,
+            't': FieldValue.serverTimestamp(),
+            'tipo': 'inicializar',
+            'dados': {'definicao': definicao.toMap()},
+            'cliente': idAleatorio(12),
+            'autor': autor,
+          });
+    try {
+      await lote.commit();
+    } on FirebaseException catch (e) {
+      throw _erroFirebase(e);
+    }
+  }
+
+  /// Começa do zero (nova época). Na nuvem só vale para condomínios de
+  /// demonstração; os reais são reiniciados pela Plataforma.
+  Future<void> reiniciarParaTodos() async {
+    if (_m.estado.exemplo == null) {
+      throw const AppErro('NAO_PERMITIDO',
+          'Começar do zero é feito pela Plataforma CicloCerto.');
+    }
+    await novaEpoca(_db, condoId, definicaoExemploVision, autor: _autor());
   }
 
   void dispose() {
+    if (_vivo) gravarCache();
+    _vivo = false;
+    _timerCache?.cancel();
     _subAcoes?.cancel();
     _subMeta?.cancel();
     _reiniciado.close();
@@ -381,6 +673,10 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   DateTime get agoraAtual => _m.agoraAtual;
   @override
   Stream<List<Maquina>> maquinas() => _m.maquinas();
+  @override
+  Stream<InfoCondominio> condominio() => _m.condominio();
+  @override
+  Stream<List<PedidoAcesso>> pedidosAcesso() => _m.pedidosAcesso();
   @override
   Stream<List<Reserva>> reservasDoApto(String aptoId) =>
       _m.reservasDoApto(aptoId);
@@ -702,6 +998,32 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   @override
   Future<void> definirAptoAtivo(String aptoId, bool ativo) =>
       _enviar('definirAptoAtivo', {'aptoId': aptoId, 'ativo': ativo});
+
+  // ---------------------------------------------------- Ações: moradores
+
+  @override
+  Future<Morador> cadastrarMorador(String apto, String nome) =>
+      _enviar('cadastrarMorador', {'apto': apto, 'nome': nome});
+
+  @override
+  Future<void> editarMorador(String id, String nome) =>
+      _enviar('editarMorador', {'id': id, 'nome': nome});
+
+  @override
+  Future<void> removerMorador(String id) =>
+      _enviar('removerMorador', {'id': id});
+
+  @override
+  Future<void> aprovarPedido(String pedidoId) =>
+      _enviar('aprovarPedido', {'id': pedidoId});
+
+  @override
+  Future<void> recusarPedido(String pedidoId) =>
+      _enviar('recusarPedido', {'id': pedidoId});
+
+  @override
+  Future<ResultadoImportacao> importarMoradores(String texto) =>
+      _enviar('importarMoradores', {'texto': texto});
 
   @override
   Future<void> publicarNoticia({
