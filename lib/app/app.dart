@@ -11,7 +11,7 @@ class LavanderonApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
-        title: 'Lavanderon',
+        title: 'CicloCerto',
         debugShowCheckedModeBanner: false,
         theme: temaLavanderon(),
         routerConfig: ref.watch(routerProvider),

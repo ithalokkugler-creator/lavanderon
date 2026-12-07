@@ -131,7 +131,7 @@ class _BarraTopo extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(24, 14, 16, 14),
       decoration: const BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: Cores.borda))),
       child: Row(children: [
-        const LogoLavanderon(altura: 26),
+        const LogoCicloCerto(altura: 26),
         const SizedBox(width: 18),
         Selo(cor: fech == null ? Cores.livre : Cores.indisponivel, forte: true, icone: fech == null ? Icons.lock_open_rounded : Icons.lock_rounded, texto: fech == null ? 'ABERTA 24 h' : 'FECHADA'),
         const Spacer(),
@@ -299,10 +299,11 @@ class _PainelTablet extends ConsumerWidget {
     final repo = ref.read(lavanderonRepositoryProvider);
     final agora = repo.agoraAtual;
     final lista = await repo.reservasDoApto(ctx.aptoId).first;
-    final janela = lista.where((r) => r.status == StatusReserva.agendada && r.podeConfirmar(agora)).toList();
+    final cfg = await repo.config().first;
+    final janela = lista.where((r) => r.status == StatusReserva.agendada && r.podeConfirmar(agora, antesMin: cfg.checkinAntesMin, toleranciaMin: cfg.toleranciaMin)).toList();
     // Reservas futuras que podem começar agora (máquina livre): não precisa esperar o horário.
     final antecipar = <String, String>{};
-    for (final r in lista.where((r) => r.status == StatusReserva.agendada && !r.podeConfirmar(agora) && r.inicio.isAfter(agora))) {
+    for (final r in lista.where((r) => r.status == StatusReserva.agendada && !r.podeConfirmar(agora, antesMin: cfg.checkinAntesMin, toleranciaMin: cfg.toleranciaMin) && r.inicio.isAfter(agora))) {
       final m = await repo.maquinaParaAntecipar(r.id);
       if (m != null) antecipar[r.id] = m;
     }

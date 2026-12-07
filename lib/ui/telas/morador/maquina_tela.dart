@@ -43,8 +43,9 @@ class PainelMaquina extends ConsumerWidget {
     final ativo = ref.watch(aptoAtivoProvider);
     final hoje = DateTime(agora.year, agora.month, agora.day);
     final reservasApto = ctx == null ? const <Reserva>[] : (ref.watch(reservasDoAptoProvider(ctx.aptoId)).value ?? const <Reserva>[]);
+    final cfg = ref.watch(configProvider).value;
     final minhaAqui = reservasApto
-        .where((r) => r.maquinaId == m.id && (r.status == StatusReserva.emUso || (r.status == StatusReserva.agendada && r.podeConfirmar(agora))))
+        .where((r) => r.maquinaId == m.id && (r.status == StatusReserva.emUso || (r.status == StatusReserva.agendada && r.podeConfirmar(agora, antesMin: cfg?.checkinAntesMin ?? 10, toleranciaMin: cfg?.toleranciaMin ?? 15))))
         .firstOrNull;
     final grade = ref.watch(gradeProvider((hoje, m.tipo))).value ?? const <SlotGrade>[];
     final agendaHoje = [

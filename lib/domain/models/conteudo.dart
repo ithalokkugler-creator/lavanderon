@@ -14,7 +14,11 @@ class Noticia {
     this.autor = 'Síndico',
     this.leituras = 0,
     this.lida = false,
+    this.editadaEm,
   });
+
+  /// Última edição pelo síndico (null = nunca editado).
+  final DateTime? editadaEm;
 
   final String id;
   final String titulo;
@@ -38,8 +42,10 @@ class Noticia {
     bool? fixada,
     int? leituras,
     bool? lida,
+    DateTime? editadaEm,
   }) =>
       Noticia(
+        editadaEm: editadaEm ?? this.editadaEm,
         id: id,
         titulo: titulo ?? this.titulo,
         resumo: resumo ?? this.resumo,

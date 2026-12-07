@@ -58,23 +58,31 @@ abstract class LavanderonRepository {
   Future<void> pedirAcesso(String apto, String nome, String? obs);
 
   /// `maquinaId == null`: escolhe a máquina livre menos usada. RN-03/04.
+  /// [duracaoMin]: o ciclo escolhido; a reserva ocupa quantos horários ele
+  /// precisar (até o tempo máximo por reserva da configuração).
   Future<Reserva> reservar({
     required Morador quem,
     required DateTime inicio,
     required TipoMaquina tipo,
     String? maquinaId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoMin,
+    String? programa,
   });
 
   /// RN-24: reserva uma lavadora em [inicioLavagem] e uma secadora no horário
-  /// seguinte, juntas ou nenhuma. Os dois ids nulos escolhem a máquina livre
-  /// menos usada de cada tipo. As duas reservas compartilham o `comboId`.
+  /// em que a lavagem termina, juntas ou nenhuma. Ids nulos escolhem a máquina
+  /// livre menos usada de cada tipo. As duas reservas compartilham o `comboId`.
   Future<(Reserva lavagem, Reserva secagem)> reservarCombo({
     required Morador quem,
     required DateTime inicioLavagem,
     String? lavadoraId,
     String? secadoraId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoLavagemMin,
+    String? programaLavagem,
+    int? duracaoSecagemMin,
+    String? programaSecagem,
   });
 
   /// Quantas secadoras estão livres no horário logo após [inicioLavagem].
@@ -185,6 +193,19 @@ abstract class LavanderonRepository {
     required PrioridadeNoticia prioridade,
     bool fixada = false,
   });
+  Future<void> editarNoticia({
+    required String id,
+    required String titulo,
+    required String corpo,
+    required PrioridadeNoticia prioridade,
+    required bool fixada,
+    bool avisarDeNovo = false,
+  });
+  Future<void> fixarNoticia(String id, bool fixada);
+  Future<void> apagarNoticia(String id);
+
+  /// Troca as regras da lavanderia (valida as faixas permitidas).
+  Future<void> atualizarConfig(ConfigRegras config);
 
   /// Devolve quantas reservas foram canceladas (as em uso são mantidas, RN-16).
   Future<int> fecharLavanderia(String motivo, {DateTime? ate});

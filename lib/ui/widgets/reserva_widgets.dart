@@ -173,7 +173,10 @@ class _CartaoProxima extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final podeConfirmar = reserva.podeConfirmar(agora);
+    final cfg = ref.watch(configProvider).value;
+    final toler = cfg?.toleranciaMin ?? 15;
+    final podeConfirmar = reserva.podeConfirmar(agora, antesMin: cfg?.checkinAntesMin ?? 10, toleranciaMin: toler);
+    final limite = reserva.limiteConfirmacao(toler);
     final t = Theme.of(context).textTheme;
     return CartaoBase(
       onTap: onDetalhes,
@@ -193,6 +196,8 @@ class _CartaoProxima extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(reserva.maquinaNome, style: t.titleLarge),
               Text(Fmt.intervalo(reserva.inicio, reserva.fim, agora), style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+              if (reserva.duracaoPrevistaMin != null)
+                Text('Ciclo ${reserva.programaPrevisto != null ? '${reserva.programaPrevisto} · ' : ''}${Fmt.minutos(reserva.duracaoPrevistaMin!)}', style: const TextStyle(color: Cores.textoSuave, fontSize: 13)),
               if (reserva.comboId != null)
                 for (final par in (ref.watch(reservasDoAptoProvider(reserva.aptoId)).value ?? const <Reserva>[])
                     .where((x) => x.comboId == reserva.comboId && x.id != reserva.id && x.status == StatusReserva.agendada))
@@ -207,6 +212,20 @@ class _CartaoProxima extends ConsumerWidget {
             ]),
           ),
         ]),
+        const SizedBox(height: 12),
+        // Tolerância: sem confirmação até o limite, a reserva é perdida.
+        reserva.status == StatusReserva.agendada && podeConfirmar && agora.isAfter(reserva.inicio)
+            ? FaixaAlerta(
+                cor: Cores.problema,
+                icone: Icons.timer_rounded,
+                titulo: 'Confirme até ${Fmt.hora(limite)} (${Fmt.relativo(limite, agora)})',
+                texto: 'Depois disso a reserva é perdida e a máquina fica livre para outra pessoa.',
+              )
+            : Row(children: [
+                const Icon(Icons.timer_outlined, size: 18, color: Cores.textoSuave),
+                const SizedBox(width: 6),
+                Expanded(child: Text('Confirme o uso até ${Fmt.hora(limite)} ($toler min de tolerância) ou a reserva é perdida.', style: const TextStyle(color: Cores.textoSuave, fontSize: 13, fontWeight: FontWeight.w600))),
+              ]),
         if (ctx != null && podeConfirmar) ...[
           const SizedBox(height: 16),
           BotaoAcao(rotulo: 'Confirmar uso', icone: Icons.play_circle_fill_rounded, onPressed: () async => fluxoConfirmarUso(context, ref, reserva, ctx!)),
@@ -249,7 +268,7 @@ class _ComecarAntes extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final maqId = ref.watch(antecipavelProvider(reserva.id)).value;
     if (maqId == null) {
-      return Text('A máquina não está livre agora. Você poderá confirmar o uso a partir das ${Fmt.hora(reserva.inicio.subtract(const Duration(minutes: 10)))}.',
+      return Text('A máquina não está livre agora. Você poderá confirmar o uso a partir das ${Fmt.hora(reserva.inicio.subtract(Duration(minutes: ref.watch(configProvider).value?.checkinAntesMin ?? 10)))}.',
           style: const TextStyle(color: Cores.textoSuave, fontSize: 13.5));
     }
     final outra = maqId != reserva.maquinaId;

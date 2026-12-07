@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../dominio.dart';
 import '../../tema/tema.dart';
+import '../../util/fmt.dart';
 import '../../widgets/base.dart';
 import '../morador/conteudo_telas.dart';
 import 'sindico_shell.dart';
@@ -138,38 +139,88 @@ class ComunicadosSindicoTela extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final agora = ref.watch(agoraProvider).value ?? DateTime.now();
-    final lista = (ref.watch(noticiasProvider).value ?? const <Noticia>[]).sortedBy((n) => n.publicadaEm).reversed.toList();
+    final todas = ref.watch(noticiasProvider).value ?? const <Noticia>[];
+    // Fixados primeiro, depois os mais recentes.
+    final lista = [...todas]..sort((a, b) {
+        if (a.fixada != b.fixada) return a.fixada ? -1 : 1;
+        return b.publicadaEm.compareTo(a.publicadaEm);
+      });
+    final repo = ref.read(lavanderonRepositoryProvider);
+    Future<void> acao(Future<void> Function() f, String ok) async {
+      try {
+        await f();
+        if (context.mounted) mostrarSucesso(context, ok);
+      } catch (e) {
+        if (context.mounted) mostrarErro(context, e);
+      }
+    }
+
     return PaginaSindico(
       titulo: 'Comunicados',
       subtitulo: 'Aparecem na aba Notícias dos moradores',
-      fab: FloatingActionButton.extended(onPressed: () => _novo(context, ref), icon: const Icon(Icons.edit_rounded), label: const Text('Novo comunicado')),
+      fab: FloatingActionButton.extended(onPressed: () => _formulario(context, ref), icon: const Icon(Icons.edit_rounded), label: const Text('Novo comunicado')),
       filhos: [
+        if (lista.isEmpty) const EstadoVazio(icone: Icons.campaign_rounded, titulo: 'Nenhum comunicado', texto: 'Toque em "Novo comunicado" para avisar os moradores.'),
         for (final n in lista)
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Stack(children: [
-              CartaoNoticia(noticia: n, agora: agora),
-              Positioned(right: 16, bottom: 14, child: Text('${n.leituras} leituras', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w800, fontSize: 12.5))),
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              CartaoNoticia(noticia: n, agora: agora, onTap: () => _formulario(context, ref, existente: n)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+                child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(
+                    '${n.leituras} leituras${n.editadaEm != null ? ' · editado ${Fmt.relativo(n.editadaEm!, agora)}' : ''}',
+                    style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w800, fontSize: 12.5),
+                  ),
+                  const SizedBox(width: 6),
+                  TextButton.icon(onPressed: () => _formulario(context, ref, existente: n), icon: const Icon(Icons.edit_rounded, size: 18), label: const Text('Editar')),
+                  TextButton.icon(
+                    onPressed: () => acao(() => repo.fixarNoticia(n.id, !n.fixada), n.fixada ? 'Comunicado solto do topo.' : 'Comunicado fixado no topo.'),
+                    icon: Icon(n.fixada ? Icons.push_pin_outlined : Icons.push_pin_rounded, size: 18),
+                    label: Text(n.fixada ? 'Desafixar' : 'Fixar no topo'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _formulario(context, ref, copiaDe: n),
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    label: const Text('Duplicar'),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: Cores.problema),
+                    onPressed: () async {
+                      final ok = await confirmar(context, titulo: 'Apagar comunicado?', texto: '"${n.titulo}" some da aba Notícias de todos os moradores. Não dá para desfazer.', sim: 'Apagar', perigo: true);
+                      if (ok) await acao(() => repo.apagarNoticia(n.id), 'Comunicado apagado.');
+                    },
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: const Text('Apagar'),
+                  ),
+                ]),
+              ),
             ]),
           ),
       ],
     );
   }
 
-  void _novo(BuildContext context, WidgetRef ref) {
-    final titulo = TextEditingController(), corpo = TextEditingController();
-    var prio = PrioridadeNoticia.informativo;
-    var fixar = false;
+  /// Novo comunicado, edição de um existente ou cópia de outro.
+  void _formulario(BuildContext context, WidgetRef ref, {Noticia? existente, Noticia? copiaDe}) {
+    final base = existente ?? copiaDe;
+    final titulo = TextEditingController(text: base == null ? '' : (copiaDe != null ? '${base.titulo} (cópia)' : base.titulo));
+    final corpo = TextEditingController(text: base?.corpo ?? '');
+    var prio = base?.prioridade ?? PrioridadeNoticia.informativo;
+    var fixar = base?.fixada ?? false;
+    var avisarDeNovo = false;
+    final editando = existente != null;
     showDialog<void>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
-          title: const Text('Novo comunicado'),
+          title: Text(editando ? 'Editar comunicado' : 'Novo comunicado'),
           content: SizedBox(
             width: 620,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Wrap(spacing: 8, children: [
+                Wrap(spacing: 8, runSpacing: 8, children: [
                   for (final p in PrioridadeNoticia.values)
                     ChoiceChip(label: Text(visualPrioridade(p).$3), selected: prio == p, onSelected: (_) => set(() => prio = p)),
                   FilterChip(label: const Text('Fixar no topo'), selected: fixar, onSelected: (v) => set(() => fixar = v)),
@@ -183,22 +234,36 @@ class ComunicadosSindicoTela extends ConsumerWidget {
                   decoration: const InputDecoration(labelText: 'Texto', hintText: 'Use linha em branco entre parágrafos, "## " para subtítulo e "- " para lista.', alignLabelWithHint: true),
                 ),
                 const SizedBox(height: 10),
-                Text(prio == PrioridadeNoticia.urgente ? 'Urgente: todos recebem notificação e uma faixa aparece no início até lerem.' : 'Os moradores recebem notificação (informativos respeitam o horário silencioso das 22:00 às 07:00).',
-                    style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
+                if (editando)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: avisarDeNovo,
+                    onChanged: (v) => set(() => avisarDeNovo = v ?? false),
+                    title: const Text('Avisar os moradores da mudança', style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text('Manda uma notificação "Comunicado atualizado". Use para mudanças importantes, como data ou horário.'),
+                  )
+                else
+                  Text(prio == PrioridadeNoticia.urgente ? 'Urgente: todos recebem notificação e uma faixa aparece no início até lerem.' : 'Os moradores recebem notificação (informativos respeitam o horário silencioso das 22:00 às 07:00).',
+                      style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
               ]),
             ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
             BotaoAcao(
-              rotulo: 'Publicar',
+              rotulo: editando ? 'Salvar alterações' : 'Publicar',
               expandir: false,
               onPressed: () async {
-                if (titulo.text.trim().isEmpty) return;
-                await ref.read(lavanderonRepositoryProvider).publicarNoticia(titulo: titulo.text.trim(), corpo: corpo.text.trim(), prioridade: prio, fixada: fixar);
+                if (titulo.text.trim().isEmpty) throw const AppErro('NAO_PERMITIDO', 'Escreva um título.');
+                final repo = ref.read(lavanderonRepositoryProvider);
+                if (editando) {
+                  await repo.editarNoticia(id: existente.id, titulo: titulo.text.trim(), corpo: corpo.text.trim(), prioridade: prio, fixada: fixar, avisarDeNovo: avisarDeNovo);
+                } else {
+                  await repo.publicarNoticia(titulo: titulo.text.trim(), corpo: corpo.text.trim(), prioridade: prio, fixada: fixar);
+                }
                 if (c.mounted) Navigator.pop(c);
               },
-              sucesso: 'Comunicado publicado.',
+              sucesso: editando ? 'Comunicado atualizado.' : 'Comunicado publicado.',
             ),
           ],
         ),
@@ -399,50 +464,237 @@ class _UsoMaquinas extends StatelessWidget {
 
 // ───────────────────────── Configurações ─────────────────────────
 
+/// Uma regra editável: rótulo, explicação, valor e o que fazer ao tocar.
+typedef _Item = (String rotulo, String? ajuda, String valor, Future<void> Function() editar);
+
 class ConfigSindicoTela extends ConsumerWidget {
   const ConfigSindicoTela({super.key});
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = ref.watch(configProvider).value;
     if (c == null) return const PaginaSindico(titulo: 'Configurações', filhos: []);
-    Widget grupo(String titulo, IconData ic, List<(String, String)> itens) => CartaoBase(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [Icon(ic, color: Cores.marca), const SizedBox(width: 10), Text(titulo, style: Theme.of(context).textTheme.titleMedium)]),
-            const SizedBox(height: 10),
-            for (final (k, v) in itens)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(child: Text(k, style: const TextStyle(fontWeight: FontWeight.w600))),
-                  const SizedBox(width: 12),
-                  Flexible(child: Text(v, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w900, color: Cores.marca))),
-                ]),
-              ),
-          ]),
+    final repo = ref.read(lavanderonRepositoryProvider);
+
+    Future<void> salvar(ConfigRegras nova) async {
+      try {
+        await repo.atualizarConfig(nova);
+        if (context.mounted) mostrarSucesso(context, 'Salvo. A regra já vale para todos.');
+      } catch (e) {
+        if (context.mounted) mostrarErro(context, e);
+      }
+    }
+
+    // Número com − / +.
+    _Item numero(String rotulo, String? ajuda, int valor, String Function(int) fmt, int min, int max, ConfigRegras Function(int) aplicar, {int passo = 1}) => (
+          rotulo,
+          ajuda,
+          fmt(valor),
+          () async {
+            final v = await _pedirNumero(context, titulo: rotulo, ajuda: ajuda, inicial: valor, min: min, max: max, passo: passo, fmt: fmt);
+            if (v != null && v != valor) await salvar(aplicar(v));
+          },
         );
+    String vezes(int n) => n == 1 ? '1 vez' : '$n vezes';
+    String min(int n) => Fmt.minutos(n);
+    String antes(int n) => n == 0 ? 'só no horário' : '${Fmt.minutos(n)} antes';
+
+    Future<void> hora(bool de) async {
+      final atual = de ? c.bloqueioNoturnoDe : c.bloqueioNoturnoAte;
+      final p = atual.split(':');
+      final t = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay(hour: int.parse(p[0]), minute: int.parse(p[1])),
+        helpText: de ? 'Bloqueio noturno começa às' : 'Bloqueio noturno vai até',
+        builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(alwaysUse24HourFormat: true), child: child!),
+      );
+      if (t == null) return;
+      final s = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+      await salvar(de ? c.copyWith(bloqueioNoturnoDe: s) : c.copyWith(bloqueioNoturnoAte: s));
+    }
+
     String progs(TipoMaquina t) => (c.programas[t] ?? const <Programa>[]).map((p) => '${p.nome} ${p.minutos}').join(' · ');
+    _Item ciclos(TipoMaquina t) => (
+          t == TipoMaquina.lavadora ? 'Ciclos da lavadora' : 'Ciclos da secadora',
+          'Aparecem como opção ao reservar e ao confirmar o uso.',
+          progs(t),
+          () async {
+            final nova = await _editarCiclos(context, t, c.programas[t] ?? const [], c.duracaoMaxMin);
+            if (nova != null) await salvar(c.copyWith(programas: {...c.programas, t: nova}));
+          },
+        );
+
     return PaginaSindico(
       titulo: 'Configurações',
-      subtitulo: 'Regras da lavanderia (no sistema real, todas editáveis aqui)',
+      subtitulo: 'Toque numa regra para mudar. Vale na hora para todos.',
       filhos: [
         LinhaResponsiva(minLargura: 380, filhos: [
-          grupo('Funcionamento', Icons.schedule_rounded, [('Horário', '24 h, todos os dias'), ('Duração do horário', '${c.slotMin} min'), ('Antecedência máxima', '${c.antecedenciaDias} dias')]),
-          grupo('Limites por apartamento', Icons.apartment_rounded, [('Lavagens por dia', '${c.lavagensDia}'), ('Secagens por dia', '${c.secagensDia}'), ('Reservas futuras', '${c.futurasMax}')]),
-          grupo('Confirmação de uso', Icons.task_alt_rounded, [('Pode confirmar a partir de', '${c.checkinAntesMin} min antes'), ('Tolerância de atraso', '${c.toleranciaMin} min'), ('Aviso antes de ficar pronta', '${c.avisoAntesMin} min')]),
-          grupo('Cronômetro', Icons.timer_rounded, [('Lavadora', progs(TipoMaquina.lavadora)), ('Secadora', progs(TipoMaquina.secadora))]),
-          grupo('Roupas e conduta', Icons.inventory_2_rounded, [('Prazo para retirar a roupa', '${c.prazoRetiradaMin} min'), ('Advertências e suspensões', 'Não aplicadas'), ('Aviso "síndico foi informado"', 'Automático se confiável')]),
-          grupo('Problemas', Icons.build_rounded, [('Bloqueio noturno', '${c.bloqueioNoturnoDe} → ${c.bloqueioNoturnoAte}'), ('Realocação automática', 'Ligada'), ('Grade mostra apartamento', 'Sim')]),
+          _Grupo('Limites por apartamento', Icons.apartment_rounded, [
+            numero('Lavagens por semana', 'De segunda a domingo.', c.lavagensSemana, vezes, 1, 50, (v) => c.copyWith(lavagensSemana: v)),
+            numero('Secagens por semana', 'De segunda a domingo.', c.secagensSemana, vezes, 1, 50, (v) => c.copyWith(secagensSemana: v)),
+            numero('Lavagens por dia', null, c.lavagensDia, vezes, 1, 20, (v) => c.copyWith(lavagensDia: v)),
+            numero('Secagens por dia', null, c.secagensDia, vezes, 1, 20, (v) => c.copyWith(secagensDia: v)),
+            numero('Reservas futuras ao mesmo tempo', null, c.futurasMax, (n) => '$n', 1, 30, (v) => c.copyWith(futurasMax: v)),
+          ]),
+          _Grupo('Tempo de cada reserva', Icons.hourglass_bottom_rounded, [
+            numero('Tempo máximo por reserva', 'O ciclo mais longo que alguém pode reservar de uma vez. Uma reserva ocupa quantos horários o ciclo precisar.', c.duracaoMaxMin, min, 30, 360, (v) => c.copyWith(duracaoMaxMin: v), passo: 15),
+            numero('Duração de cada horário', 'Tamanho dos horários da grade (60 min = 1 horário por hora).', c.slotMin, min, 30, 120, (v) => c.copyWith(slotMin: v), passo: 30),
+            numero('Antecedência máxima', 'Até quantos dias antes dá para reservar.', c.antecedenciaDias, (n) => n == 1 ? '1 dia' : '$n dias', 1, 30, (v) => c.copyWith(antecedenciaDias: v)),
+          ]),
+          _Grupo('Confirmação de uso', Icons.task_alt_rounded, [
+            numero('Tolerância para confirmar', 'Depois do início do horário. Sem confirmação nesse tempo, a reserva é perdida e a máquina liberada.', c.toleranciaMin, min, 5, 60, (v) => c.copyWith(toleranciaMin: v), passo: 5),
+            numero('Pode confirmar a partir de', 'Quanto antes do horário o morador já pode confirmar.', c.checkinAntesMin, antes, 0, 60, (v) => c.copyWith(checkinAntesMin: v), passo: 5),
+            numero('Aviso antes de ficar pronta', null, c.avisoAntesMin, min, 0, 30, (v) => c.copyWith(avisoAntesMin: v)),
+          ]),
+          _Grupo('Ciclos', Icons.timer_rounded, [ciclos(TipoMaquina.lavadora), ciclos(TipoMaquina.secadora)]),
+          _Grupo('Roupas', Icons.inventory_2_rounded, [
+            numero('Prazo para retirar a roupa', 'Depois desse prazo, outro morador pode retirar a roupa pronta e deixar no balcão.', c.prazoRetiradaMin, min, 0, 120, (v) => c.copyWith(prazoRetiradaMin: v), passo: 5),
+          ]),
+          _Grupo('Problemas relatados à noite', Icons.nightlight_round, [
+            ('A partir de', 'Problema relatado a partir desse horário deixa a máquina bloqueada até a manhã seguinte.', c.bloqueioNoturnoDe, () => hora(true)),
+            ('Bloqueada até', null, c.bloqueioNoturnoAte, () => hora(false)),
+          ]),
         ]),
         const SizedBox(height: 16),
         CartaoBase(
           cor: Cores.fundoDe(Cores.agua),
-          child: Row(children: [
-            const Icon(Icons.group_rounded, color: Cores.pronta),
-            const SizedBox(width: 12),
-            const Expanded(child: Text('Administradores: síndico, subsíndicos e zelador. Só o síndico adiciona ou remove administradores.', style: TextStyle(fontWeight: FontWeight.w600))),
+          child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.info_outline_rounded, color: Cores.pronta),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Regras fixas: a lavanderia funciona 24 h; advertências e suspensões nunca são automáticas (o morador só recebe o aviso "o síndico foi informado" quando a dedução é confiável); reservas afetadas por problemas são realocadas automaticamente.',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
           ]),
         ),
       ],
     );
   }
+}
+
+class _Grupo extends StatelessWidget {
+  const _Grupo(this.titulo, this.icone, this.itens);
+  final String titulo;
+  final IconData icone;
+  final List<_Item> itens;
+  @override
+  Widget build(BuildContext context) => CartaoBase(
+        padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [Icon(icone, color: Cores.marca), const SizedBox(width: 10), Expanded(child: Text(titulo, style: Theme.of(context).textTheme.titleMedium))]),
+          const SizedBox(height: 6),
+          for (final (rotulo, ajuda, valor, editar) in itens)
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: editar,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(rotulo, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(valor, style: const TextStyle(fontWeight: FontWeight.w900, color: Cores.marca)),
+                      if (ajuda != null) Text(ajuda, style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
+                    ]),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: editar,
+                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
+                    icon: const Icon(Icons.edit_rounded, size: 18),
+                    label: const Text('Mudar'),
+                  ),
+                ]),
+              ),
+            ),
+        ]),
+      );
+}
+
+Future<int?> _pedirNumero(BuildContext context,
+    {required String titulo, String? ajuda, required int inicial, required int min, required int max, int passo = 1, required String Function(int) fmt}) {
+  var v = inicial.clamp(min, max);
+  return showDialog<int>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text(titulo),
+        content: SizedBox(
+          width: 380,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (ajuda != null) ...[Text(ajuda, style: const TextStyle(color: Cores.textoSuave)), const SizedBox(height: 16)],
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton.filledTonal(iconSize: 28, onPressed: v > min ? () => set(() => v = (v - passo).clamp(min, max)) : null, icon: const Icon(Icons.remove)),
+              SizedBox(width: 150, child: Text(fmt(v), textAlign: TextAlign.center, style: Theme.of(c).textTheme.headlineSmall)),
+              IconButton.filledTonal(iconSize: 28, onPressed: v < max ? () => set(() => v = (v + passo).clamp(min, max)) : null, icon: const Icon(Icons.add)),
+            ]),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(c, v), child: const Text('Salvar')),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Lista de ciclos (nome + minutos), com adicionar e remover.
+Future<List<Programa>?> _editarCiclos(BuildContext context, TipoMaquina t, List<Programa> atuais, int maxMin) {
+  final linhas = [for (final p in atuais) (TextEditingController(text: p.nome), p.minutos)];
+  return showDialog<List<Programa>>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text(t == TipoMaquina.lavadora ? 'Ciclos da lavadora' : 'Ciclos da secadora'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Use o tempo que aparece no visor da máquina. Máximo: ${Fmt.minutos(maxMin)} (o tempo máximo por reserva).', style: const TextStyle(color: Cores.textoSuave)),
+              const SizedBox(height: 12),
+              for (var i = 0; i < linhas.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(children: [
+                    Expanded(child: TextField(controller: linhas[i].$1, decoration: const InputDecoration(labelText: 'Nome', isDense: true))),
+                    IconButton(
+                      onPressed: linhas[i].$2 > 5 ? () => set(() => linhas[i] = (linhas[i].$1, linhas[i].$2 - 5)) : null,
+                      icon: const Icon(Icons.remove_circle_outline_rounded),
+                    ),
+                    SizedBox(width: 64, child: Text(Fmt.minutos(linhas[i].$2), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800))),
+                    IconButton(
+                      onPressed: linhas[i].$2 + 5 <= maxMin ? () => set(() => linhas[i] = (linhas[i].$1, linhas[i].$2 + 5)) : null,
+                      icon: const Icon(Icons.add_circle_outline_rounded),
+                    ),
+                    IconButton(
+                      tooltip: 'Remover',
+                      onPressed: linhas.length > 1 ? () => set(() => linhas.removeAt(i)) : null,
+                      icon: const Icon(Icons.delete_outline_rounded, color: Cores.problema),
+                    ),
+                  ]),
+                ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => set(() => linhas.add((TextEditingController(text: 'Novo ciclo'), 60.clamp(5, maxMin)))),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Adicionar ciclo'),
+                ),
+              ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, [for (final (nome, m) in linhas) Programa(nome.text.trim(), m)]),
+            child: const Text('Salvar'),
+          ),
+        ],
+      ),
+    ),
+  );
 }

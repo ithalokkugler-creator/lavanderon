@@ -66,7 +66,7 @@ class ShellSindico extends ConsumerWidget {
 
   Widget _conteudoMenu(BuildContext context, WidgetRef ref, String nome, int abertas, bool fecharAoTocar) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Padding(padding: EdgeInsets.fromLTRB(22, 24, 22, 4), child: LogoLavanderon(altura: 24)),
+          const Padding(padding: EdgeInsets.fromLTRB(22, 24, 22, 4), child: LogoCicloCerto(altura: 24)),
           const Padding(
             padding: EdgeInsets.fromLTRB(22, 0, 22, 18),
             child: Text('ÁREA DO SÍNDICO', style: TextStyle(fontSize: 11.5, letterSpacing: 1.3, fontWeight: FontWeight.w900, color: Cores.textoFraco)),

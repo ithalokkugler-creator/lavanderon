@@ -61,7 +61,7 @@ class _EntradaTelaState extends ConsumerState<EntradaTela> {
       return Scaffold(
         body: SafeArea(
           child: ListView(padding: const EdgeInsets.fromLTRB(22, 28, 22, 40), children: [
-            const LogoLavanderon(altura: 34, comAssinatura: true),
+            const LogoCicloCerto(altura: 34, comAssinatura: true),
             const SizedBox(height: 22),
             Text('Reserve a máquina, confirme o uso e saiba quando sua roupa fica pronta.',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Cores.textoSuave, fontWeight: FontWeight.w600)),
@@ -100,7 +100,7 @@ class _Hero extends StatelessWidget {
       ),
       padding: const EdgeInsets.fromLTRB(56, 52, 56, 52),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const LogoLavanderon(altura: 36, claro: true, comAssinatura: true),
+        const LogoCicloCerto(altura: 36, claro: true, comAssinatura: true),
         const Spacer(),
         Text('A lavanderia do Vision,\nsem surpresas.', style: t.displaySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w900, height: 1.1, letterSpacing: -1)),
         const SizedBox(height: 18),

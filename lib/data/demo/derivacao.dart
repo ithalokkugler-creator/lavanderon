@@ -201,14 +201,15 @@ class Derivacao {
     return true;
   }
 
+  /// Máquinas livres no horário de [inicio]; com [fim], em todo o período.
   List<Maquina> alternativas(TipoMaquina tipo, DateTime inicio,
-      {String? excetoMaquinaId, String? excetoReserva}) {
+      {String? excetoMaquinaId, String? excetoReserva, DateTime? fim}) {
     final ini = e.inicioDoSlot(inicio);
-    final fim = ini.add(e.slot);
+    final ate = fim ?? ini.add(e.slot);
     final livres = e
         .baseDoTipo(tipo)
         .where((m) => m.id != excetoMaquinaId)
-        .where((m) => livreNoSlot(m, ini, fim, exceto: excetoReserva))
+        .where((m) => livreNoSlot(m, ini, ate, exceto: excetoReserva))
         .toList();
     livres.sort((a, b) {
       final c = e.usoRecente(a.id).compareTo(e.usoRecente(b.id));

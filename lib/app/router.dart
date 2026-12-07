@@ -16,7 +16,7 @@ import '../ui/telas/sindico/sindico_operacao.dart';
 import '../ui/telas/sindico/sindico_shell.dart';
 import '../ui/telas/tablet/tablet_tela.dart';
 
-/// Rotas do Lavanderon. Usa a estratégia de URL com "#" (padrão do Flutter Web),
+/// Rotas do CicloCerto. Usa a estratégia de URL com "#" (padrão do Flutter Web),
 /// que funciona no GitHub Pages sem configuração de servidor.
 final routerProvider = Provider<GoRouter>((ref) {
   final mudou = ValueNotifier(0);

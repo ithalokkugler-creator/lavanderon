@@ -49,6 +49,22 @@ class RegrasReserva {
       throw const AppErro('LIMITE',
           'Seu apartamento já atingiu o limite de reservas para esse dia.');
     }
+    // Limite semanal (segunda a domingo), definido pelo síndico.
+    final seg = inicioDoDia(inicio).subtract(Duration(days: inicio.weekday - 1));
+    final proxSeg = seg.add(const Duration(days: 7));
+    final naSemana = e.reservas.values.where((r) =>
+        r.id != exceto &&
+        r.aptoId == aptoId &&
+        r.tipo == tipo &&
+        !r.inicio.isBefore(seg) &&
+        r.inicio.isBefore(proxSeg) &&
+        (r.ativa || r.status == StatusReserva.concluida));
+    final limSem = e.config.limiteSemana(tipo);
+    if (naSemana.length >= limSem) {
+      final oque = tipo == TipoMaquina.lavadora ? 'lavagens' : 'secagens';
+      throw AppErro('LIMITE',
+          'Seu apartamento já usou as $limSem $oque permitidas nessa semana (segunda a domingo).');
+    }
     if (checarFuturas) {
       final futuras = e.reservas.values.where((r) =>
           r.aptoId == aptoId &&
@@ -88,11 +104,15 @@ class RegrasReserva {
     required TipoMaquina tipo,
     String? maquinaId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoMin,
+    String? programa,
   }) {
     exigirAptoAtivo(quem, origem);
+    if (duracaoMin != null) _validarDuracao(duracaoMin);
     final agora = e.agora;
     final ini = e.inicioDoSlot(inicio);
-    final fim = ini.add(e.slot);
+    // A reserva ocupa quantos horários o ciclo escolhido precisar.
+    final fim = ini.add(e.slot * e.config.horariosPara(duracaoMin ?? 0));
 
     if (!ini.isAfter(agora)) {
       throw const AppErro('HORARIO_INVALIDO',
@@ -115,15 +135,22 @@ class RegrasReserva {
       if (e.indisponivelNoPeriodo(escolhida, ini, fim)) {
         throw _erroIndisponivel(escolhida);
       }
-      if (e.ocupante(maquinaId, ini, fim) != null) {
-        throw const AppErro('SLOT_OCUPADO',
-            'Alguém acabou de reservar esse horário. Escolha outro.');
+      final oc = e.ocupante(maquinaId, ini, fim);
+      if (oc != null) {
+        throw AppErro(
+            'SLOT_OCUPADO',
+            oc.inicio.isAfter(ini)
+                ? 'A ${escolhida.nome} está reservada às ${hora(oc.inicio)} e o seu ciclo terminaria ${hora(ini.add(Duration(minutes: duracaoMin ?? 0)))}. Escolha outra máquina ou um ciclo mais curto.'
+                : 'Alguém acabou de reservar esse horário. Escolha outro.');
       }
     } else {
-      final livres = d.alternativas(tipo, ini);
+      final livres = d.alternativas(tipo, ini, fim: fim);
       if (livres.isEmpty) {
-        throw const AppErro('SLOT_OCUPADO',
-            'Alguém acabou de reservar esse horário. Escolha outro.');
+        throw AppErro(
+            'SLOT_OCUPADO',
+            fim.difference(ini) > e.slot
+                ? 'Nenhuma máquina fica livre de ${hora(ini)} até ${hora(fim)}. Escolha outro horário ou um ciclo mais curto.'
+                : 'Alguém acabou de reservar esse horário. Escolha outro.');
       }
       escolhida = e.maquinaBase(livres.first.id);
     }
@@ -139,8 +166,11 @@ class RegrasReserva {
       fim: fim,
       status: StatusReserva.agendada,
       origem: origem,
+      duracaoPrevistaMin: duracaoMin,
+      programaPrevisto: programa,
       historico: [
-        e.linha('Reserva criada por ${quem.nome} ${_origemTexto(origem)}'),
+        e.linha('Reserva criada por ${quem.nome} ${_origemTexto(origem)}'
+            '${duracaoMin != null ? ' · ciclo ${programa != null ? '$programa, ' : ''}${minutosLegivel(duracaoMin)}' : ''}'),
       ],
     );
     e.salvarReserva(r);
@@ -149,16 +179,22 @@ class RegrasReserva {
 
   // ------------------------------------------------------------------ Combo
 
-  /// RN-24: lavagem em H + secagem em H+1, juntas ou nenhuma.
+  /// RN-24: lavagem em H + secagem logo que a lavagem termina (no horário
+  /// seguinte ao fim do ciclo de lavagem), juntas ou nenhuma.
   (Reserva, Reserva) reservarCombo({
     required Morador quem,
     required DateTime inicioLavagem,
     String? lavadoraId,
     String? secadoraId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoLavagemMin,
+    String? programaLavagem,
+    int? duracaoSecagemMin,
+    String? programaSecagem,
   }) {
     final iniLav = e.inicioDoSlot(inicioLavagem);
-    final iniSec = iniLav.add(e.slot);
+    final iniSec =
+        iniLav.add(e.slot * e.config.horariosPara(duracaoLavagemMin ?? 0));
     // Limite de reservas futuras: o combo cria duas de uma vez.
     final futuras = e.reservas.values.where((r) =>
         r.aptoId == quem.aptoId &&
@@ -175,9 +211,14 @@ class RegrasReserva {
         inicio: iniLav,
         tipo: TipoMaquina.lavadora,
         maquinaId: lavadoraId,
-        origem: origem);
+        origem: origem,
+        duracaoMin: duracaoLavagemMin,
+        programa: programaLavagem);
     try {
-      if (secadoraId == null && d.alternativas(TipoMaquina.secadora, iniSec).isEmpty) {
+      final fimSec = iniSec
+          .add(e.slot * e.config.horariosPara(duracaoSecagemMin ?? 0));
+      if (secadoraId == null &&
+          d.alternativas(TipoMaquina.secadora, iniSec, fim: fimSec).isEmpty) {
         throw AppErro('SLOT_OCUPADO',
             'Não há secadora livre às ${hora(iniSec)}. Reserve só a lavagem ou escolha outro horário.');
       }
@@ -186,7 +227,9 @@ class RegrasReserva {
           inicio: iniSec,
           tipo: TipoMaquina.secadora,
           maquinaId: secadoraId,
-          origem: origem);
+          origem: origem,
+          duracaoMin: duracaoSecagemMin,
+          programa: programaSecagem);
       final comboId = e.novoId('c');
       final linha = e.linha('Combo lavar + secar');
       final lavC = lav.copyWith(
@@ -450,8 +493,13 @@ class RegrasReserva {
       {bool tolerante = false, String? linhaExtra}) {
     final agora = e.agora;
     var termina = agora.add(Duration(minutes: duracaoMin));
-    final novoFim = _fimParaCronometro(r, termina, tolerante: tolerante);
+    var novoFim = _fimParaCronometro(r, termina, tolerante: tolerante);
     if (tolerante && termina.isAfter(novoFim)) termina = novoFim;
+    // Ciclo mais curto que o reservado: libera os horários que sobram.
+    final horarios =
+        (termina.difference(r.inicio).inMinutes / e.config.slotMin).ceil();
+    final enxuto = r.inicio.add(e.slot * (horarios < 1 ? 1 : horarios));
+    if (enxuto.isBefore(novoFim)) novoFim = enxuto;
     final dur = termina.difference(agora).inMinutes;
     e.salvarReserva(r.copyWith(
       status: StatusReserva.emUso,
@@ -477,9 +525,10 @@ class RegrasReserva {
   }
 
   void _validarDuracao(int min) {
-    if (min < 1 || min > 240) {
-      throw const AppErro('NAO_PERMITIDO',
-          'Informe um tempo entre 1 e 240 minutos.');
+    final max = e.config.duracaoMaxMin;
+    if (min < 1 || min > max) {
+      throw AppErro('NAO_PERMITIDO',
+          'Informe um tempo entre 1 minuto e ${minutosLegivel(max)} (o máximo por reserva definido pelo síndico).');
     }
   }
 
@@ -490,10 +539,16 @@ class RegrasReserva {
     final slotMin = e.config.slotMin;
     final precisa =
         (termina.difference(r.inicio).inMinutes / slotMin).ceil();
-    if (precisa > 2) {
+    // Limite: o tempo máximo por reserva (definido pelo síndico), contado a
+    // partir de quando o ciclo começou de fato (atrasos não penalizam).
+    final comecou = e.agora.isAfter(r.inicio) ? e.agora : r.inicio;
+    final atraso = comecou.difference(r.inicio).inMinutes;
+    final maxHorarios =
+        ((e.config.duracaoMaxMin + atraso) / slotMin).ceil();
+    if (precisa > maxHorarios) {
       if (tolerante) return r.fim;
       throw AppErro('CRONOMETRO_EXCEDE',
-          'Esse programa termina ${hora(termina)}, depois do limite de 2 horários seguidos da ${r.maquinaNome}. Escolha um programa mais curto.');
+          'Esse programa termina ${hora(termina)}, depois do tempo máximo de ${minutosLegivel(e.config.duracaoMaxMin)} por reserva. Escolha um programa mais curto.');
     }
     final novoFim = r.inicio.add(Duration(minutes: precisa * slotMin));
     final base = e.maquinaBase(r.maquinaId);

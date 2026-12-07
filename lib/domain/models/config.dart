@@ -38,7 +38,10 @@ class ConfigRegras {
     this.antecedenciaDias = 7,
     this.lavagensDia = 2,
     this.secagensDia = 2,
+    this.lavagensSemana = 7,
+    this.secagensSemana = 7,
     this.futurasMax = 6,
+    this.duracaoMaxMin = 150,
     this.checkinAntesMin = 10,
     this.toleranciaMin = 15,
     this.prazoRetiradaMin = 10,
@@ -52,14 +55,123 @@ class ConfigRegras {
   final int antecedenciaDias;
   final int lavagensDia;
   final int secagensDia;
+
+  /// Por semana (segunda a domingo), por apartamento.
+  final int lavagensSemana;
+  final int secagensSemana;
   final int futurasMax;
+
+  /// Tempo máximo de UMA reserva (o ciclo mais longo permitido).
+  final int duracaoMaxMin;
   final int checkinAntesMin;
+
+  /// Depois do início, quanto tempo o morador tem para confirmar o uso.
+  /// Sem confirmação, a reserva é perdida e o horário liberado.
   final int toleranciaMin;
   final int prazoRetiradaMin;
   final int avisoAntesMin;
   final Map<TipoMaquina, List<Programa>> programas;
   final String bloqueioNoturnoDe;
   final String bloqueioNoturnoAte;
+
+  int limiteSemana(TipoMaquina t) =>
+      t == TipoMaquina.lavadora ? lavagensSemana : secagensSemana;
+
+  /// Quantos horários (slots) uma reserva de [minutos] ocupa.
+  int horariosPara(int minutos) =>
+      minutos <= 0 ? 1 : (minutos / slotMin).ceil();
+
+  ConfigRegras copyWith({
+    int? slotMin,
+    int? antecedenciaDias,
+    int? lavagensDia,
+    int? secagensDia,
+    int? lavagensSemana,
+    int? secagensSemana,
+    int? futurasMax,
+    int? duracaoMaxMin,
+    int? checkinAntesMin,
+    int? toleranciaMin,
+    int? prazoRetiradaMin,
+    int? avisoAntesMin,
+    Map<TipoMaquina, List<Programa>>? programas,
+    String? bloqueioNoturnoDe,
+    String? bloqueioNoturnoAte,
+  }) =>
+      ConfigRegras(
+        slotMin: slotMin ?? this.slotMin,
+        antecedenciaDias: antecedenciaDias ?? this.antecedenciaDias,
+        lavagensDia: lavagensDia ?? this.lavagensDia,
+        secagensDia: secagensDia ?? this.secagensDia,
+        lavagensSemana: lavagensSemana ?? this.lavagensSemana,
+        secagensSemana: secagensSemana ?? this.secagensSemana,
+        futurasMax: futurasMax ?? this.futurasMax,
+        duracaoMaxMin: duracaoMaxMin ?? this.duracaoMaxMin,
+        checkinAntesMin: checkinAntesMin ?? this.checkinAntesMin,
+        toleranciaMin: toleranciaMin ?? this.toleranciaMin,
+        prazoRetiradaMin: prazoRetiradaMin ?? this.prazoRetiradaMin,
+        avisoAntesMin: avisoAntesMin ?? this.avisoAntesMin,
+        programas: programas ?? this.programas,
+        bloqueioNoturnoDe: bloqueioNoturnoDe ?? this.bloqueioNoturnoDe,
+        bloqueioNoturnoAte: bloqueioNoturnoAte ?? this.bloqueioNoturnoAte,
+      );
+
+  /// Para gravar na nuvem (só tipos simples).
+  Map<String, dynamic> toMap() => {
+        'slotMin': slotMin,
+        'antecedenciaDias': antecedenciaDias,
+        'lavagensDia': lavagensDia,
+        'secagensDia': secagensDia,
+        'lavagensSemana': lavagensSemana,
+        'secagensSemana': secagensSemana,
+        'futurasMax': futurasMax,
+        'duracaoMaxMin': duracaoMaxMin,
+        'checkinAntesMin': checkinAntesMin,
+        'toleranciaMin': toleranciaMin,
+        'prazoRetiradaMin': prazoRetiradaMin,
+        'avisoAntesMin': avisoAntesMin,
+        'programas': {
+          for (final en in programas.entries)
+            en.key.name: [
+              for (final p in en.value) {'nome': p.nome, 'minutos': p.minutos}
+            ],
+        },
+        'bloqueioNoturnoDe': bloqueioNoturnoDe,
+        'bloqueioNoturnoAte': bloqueioNoturnoAte,
+      };
+
+  static ConfigRegras fromMap(Map<String, dynamic> m) {
+    const p = ConfigRegras();
+    int i(String k, int padrao) => (m[k] as num?)?.toInt() ?? padrao;
+    final progs = m['programas'];
+    return ConfigRegras(
+      slotMin: i('slotMin', p.slotMin),
+      antecedenciaDias: i('antecedenciaDias', p.antecedenciaDias),
+      lavagensDia: i('lavagensDia', p.lavagensDia),
+      secagensDia: i('secagensDia', p.secagensDia),
+      lavagensSemana: i('lavagensSemana', p.lavagensSemana),
+      secagensSemana: i('secagensSemana', p.secagensSemana),
+      futurasMax: i('futurasMax', p.futurasMax),
+      duracaoMaxMin: i('duracaoMaxMin', p.duracaoMaxMin),
+      checkinAntesMin: i('checkinAntesMin', p.checkinAntesMin),
+      toleranciaMin: i('toleranciaMin', p.toleranciaMin),
+      prazoRetiradaMin: i('prazoRetiradaMin', p.prazoRetiradaMin),
+      avisoAntesMin: i('avisoAntesMin', p.avisoAntesMin),
+      programas: progs is Map
+          ? {
+              for (final t in TipoMaquina.values)
+                t: [
+                  for (final x in (progs[t.name] as List? ?? const []))
+                    Programa((x as Map)['nome'] as String,
+                        (x['minutos'] as num).toInt()),
+                ],
+            }
+          : p.programas,
+      bloqueioNoturnoDe: m['bloqueioNoturnoDe'] as String? ?? p.bloqueioNoturnoDe,
+      bloqueioNoturnoAte:
+          m['bloqueioNoturnoAte'] as String? ?? p.bloqueioNoturnoAte,
+    );
+  }
 
   static const Map<TipoMaquina, List<Programa>> programasPadrao = {
     TipoMaquina.lavadora: [

@@ -1,4 +1,4 @@
-# Lavanderon
+# CicloCerto (antigo Lavanderon)
 
 Demonstração do sistema de reserva da lavanderia do Condomínio Vision, feita
 em Flutter Web e português do Brasil. Por padrão, a aplicação roda em memória

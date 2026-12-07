@@ -10,7 +10,7 @@ import '../ui/widgets/logo.dart';
 import 'app.dart';
 import 'providers.dart';
 
-/// `--dart-define=AMBIENTE=nuvem`: a interface completa do Lavanderon,
+/// `--dart-define=AMBIENTE=nuvem`: a interface completa do CicloCerto,
 /// compartilhada entre aparelhos pelo Firestore (plano gratuito).
 const modoNuvem = String.fromEnvironment('AMBIENTE') == 'nuvem';
 
@@ -57,7 +57,7 @@ class _AppNuvemState extends State<AppNuvem> {
                 child: Padding(
                   padding: const EdgeInsets.all(28),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const LogoLavanderon(altura: 40, comAssinatura: true),
+                    const LogoCicloCerto(altura: 40, comAssinatura: true),
                     const SizedBox(height: 28),
                     if (snap.hasError) ...[
                       const Text('Não foi possível conectar.',

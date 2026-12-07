@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Paleta do Lavanderon. Azul profundo da marca + cores de status fixas
+/// Paleta do CicloCerto. Azul profundo da marca + cores de status fixas
 /// (seção 18.2 do plano). Status nunca aparece só por cor: sempre cor + ícone + texto.
 abstract final class Cores {
   static const marca = Color(0xFF0D47A1);

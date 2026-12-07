@@ -6,7 +6,7 @@ const List<Tutorial> tutoriaisVision = [
   Tutorial(
     id: 't1',
     titulo: 'Como reservar, confirmar o uso e usar o cronômetro',
-    resumo: 'O caminho completo no Lavanderon, da reserva ao aviso de roupa pronta.',
+    resumo: 'O caminho completo no CicloCerto, da reserva ao aviso de roupa pronta.',
     categoria: 'Primeiros passos',
     minutos: 3,
     passos: [
@@ -359,10 +359,10 @@ List<Noticia> noticiasVision(DateTime agora) {
     ),
     Noticia(
       id: 'n2',
-      titulo: 'Bem-vindos ao Lavanderon',
+      titulo: 'Bem-vindos ao CicloCerto',
       resumo:
           'Reserve máquinas, acompanhe o cronômetro e receba aviso quando sua roupa ficar pronta.',
-      corpo: 'O Lavanderon é o novo sistema da lavanderia do Condomínio Vision. Funciona 24 horas por dia e foi feito para acabar com a fila e com o "quem estava usando a máquina?".\n\n'
+      corpo: 'O CicloCerto é o novo sistema da lavanderia do Condomínio Vision. Funciona 24 horas por dia e foi feito para acabar com a fila e com o "quem estava usando a máquina?".\n\n'
           '## Como funciona\n\n'
           '- Entre com o número do seu apartamento e o seu nome.\n'
           '- Reserve um horário de 1 hora, até 7 dias à frente.\n'

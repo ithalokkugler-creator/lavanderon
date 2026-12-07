@@ -360,7 +360,7 @@ class DemoLavanderonRepository implements LavanderonRepository {
         _e.avisar(
           'sindico',
           'Pedido de acesso',
-          '${nome.trim()} (Ap $id) pediu acesso ao Lavanderon.${obs != null && obs.trim().isNotEmpty ? ' Obs.: ${obs.trim()}' : ''}',
+          '${nome.trim()} (Ap $id) pediu acesso ao CicloCerto.${obs != null && obs.trim().isNotEmpty ? ' Obs.: ${obs.trim()}' : ''}',
           CategoriaAviso.sistema,
         );
       });
@@ -374,6 +374,8 @@ class DemoLavanderonRepository implements LavanderonRepository {
     required TipoMaquina tipo,
     String? maquinaId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoMin,
+    String? programa,
   }) =>
       _acao(() {
         _e.moradorAtualId = quem.id;
@@ -382,7 +384,9 @@ class DemoLavanderonRepository implements LavanderonRepository {
             inicio: inicio,
             tipo: tipo,
             maquinaId: maquinaId,
-            origem: origem);
+            origem: origem,
+            duracaoMin: duracaoMin,
+            programa: programa);
       });
 
   @override
@@ -392,6 +396,10 @@ class DemoLavanderonRepository implements LavanderonRepository {
     String? lavadoraId,
     String? secadoraId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoLavagemMin,
+    String? programaLavagem,
+    int? duracaoSecagemMin,
+    String? programaSecagem,
   }) =>
       _acao(() {
         _e.moradorAtualId = quem.id;
@@ -400,7 +408,11 @@ class DemoLavanderonRepository implements LavanderonRepository {
             inicioLavagem: inicioLavagem,
             lavadoraId: lavadoraId,
             secadoraId: secadoraId,
-            origem: origem);
+            origem: origem,
+            duracaoLavagemMin: duracaoLavagemMin,
+            programaLavagem: programaLavagem,
+            duracaoSecagemMin: duracaoSecagemMin,
+            programaSecagem: programaSecagem);
       });
 
   @override
@@ -608,6 +620,34 @@ class DemoLavanderonRepository implements LavanderonRepository {
   }) =>
       _acao(() => _admin.publicarNoticia(
           titulo: titulo, corpo: corpo, prioridade: prioridade, fixada: fixada));
+
+  @override
+  Future<void> editarNoticia({
+    required String id,
+    required String titulo,
+    required String corpo,
+    required PrioridadeNoticia prioridade,
+    required bool fixada,
+    bool avisarDeNovo = false,
+  }) =>
+      _acao(() => _admin.editarNoticia(
+          id: id,
+          titulo: titulo,
+          corpo: corpo,
+          prioridade: prioridade,
+          fixada: fixada,
+          avisarDeNovo: avisarDeNovo));
+
+  @override
+  Future<void> fixarNoticia(String id, bool fixada) =>
+      _acao(() => _admin.fixarNoticia(id, fixada));
+
+  @override
+  Future<void> apagarNoticia(String id) => _acao(() => _admin.apagarNoticia(id));
+
+  @override
+  Future<void> atualizarConfig(ConfigRegras config) =>
+      _acao(() => _admin.atualizarConfig(config));
 
   @override
   Future<int> fecharLavanderia(String motivo, {DateTime? ate}) =>

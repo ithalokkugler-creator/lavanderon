@@ -155,6 +155,109 @@ class RegrasAdmin {
     }
   }
 
+  String _resumo(String titulo, String corpo) {
+    final primeiro = corpo
+        .split('\n')
+        .map((l) => l.replaceFirst(RegExp(r'^(##\s+|-\s+)'), '').trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => titulo);
+    return primeiro.length > 120 ? '${primeiro.substring(0, 117)}...' : primeiro;
+  }
+
+  Noticia _noticia(String id) {
+    final n = e.noticias.where((x) => x.id == id).firstOrNull;
+    if (n == null) {
+      throw const AppErro('NAO_ENCONTRADO', 'Comunicado não encontrado.');
+    }
+    return n;
+  }
+
+  /// Edita um comunicado. [avisarDeNovo] manda a notificação outra vez.
+  void editarNoticia({
+    required String id,
+    required String titulo,
+    required String corpo,
+    required PrioridadeNoticia prioridade,
+    required bool fixada,
+    bool avisarDeNovo = false,
+  }) {
+    if (titulo.trim().isEmpty) {
+      throw const AppErro('NAO_PERMITIDO', 'O comunicado precisa de um título.');
+    }
+    final n = _noticia(id);
+    final i = e.noticias.indexOf(n);
+    final resumo = _resumo(titulo, corpo);
+    e.noticias[i] = n.copyWith(
+      titulo: titulo,
+      corpo: corpo,
+      resumo: resumo,
+      prioridade: prioridade,
+      fixada: fixada,
+      editadaEm: e.agora,
+    );
+    if (avisarDeNovo) {
+      for (final a in e.apartamentos.where((a) => a.existe)) {
+        e.avisar(a.id, 'Comunicado atualizado: $titulo', resumo,
+            CategoriaAviso.sindico);
+      }
+    }
+  }
+
+  void fixarNoticia(String id, bool fixada) {
+    final n = _noticia(id);
+    e.noticias[e.noticias.indexOf(n)] = n.copyWith(fixada: fixada);
+  }
+
+  void apagarNoticia(String id) => e.noticias.remove(_noticia(id));
+
+  // ------------------------------------------------------------ Configuração
+
+  void atualizarConfig(ConfigRegras c) {
+    void faixa(int v, int min, int max, String nome) {
+      if (v < min || v > max) {
+        throw AppErro('NAO_PERMITIDO', '$nome deve ficar entre $min e $max.');
+      }
+    }
+
+    faixa(c.slotMin, 15, 120, 'A duração do horário (min)');
+    if ((24 * 60) % c.slotMin != 0) {
+      throw const AppErro('NAO_PERMITIDO',
+          'A duração do horário precisa dividir o dia certinho (15, 30, 60 ou 120 min, por exemplo).');
+    }
+    faixa(c.antecedenciaDias, 1, 30, 'A antecedência máxima (dias)');
+    faixa(c.lavagensDia, 1, 20, 'Lavagens por dia');
+    faixa(c.secagensDia, 1, 20, 'Secagens por dia');
+    faixa(c.lavagensSemana, 1, 100, 'Lavagens por semana');
+    faixa(c.secagensSemana, 1, 100, 'Secagens por semana');
+    faixa(c.futurasMax, 1, 50, 'Reservas futuras');
+    faixa(c.duracaoMaxMin, 30, 360, 'O tempo máximo por reserva (min)');
+    faixa(c.checkinAntesMin, 0, 60, 'Confirmar antes (min)');
+    faixa(c.toleranciaMin, 5, 60, 'A tolerância (min)');
+    faixa(c.prazoRetiradaMin, 0, 120, 'O prazo de retirada (min)');
+    faixa(c.avisoAntesMin, 0, 30, 'O aviso antes de ficar pronta (min)');
+    for (final t in TipoMaquina.values) {
+      final ps = c.programas[t] ?? const <Programa>[];
+      if (ps.isEmpty) {
+        throw const AppErro(
+            'NAO_PERMITIDO', 'Cada tipo de máquina precisa de pelo menos um ciclo.');
+      }
+      for (final p in ps) {
+        if (p.nome.trim().isEmpty) {
+          throw const AppErro('NAO_PERMITIDO', 'Todo ciclo precisa de um nome.');
+        }
+        if (p.minutos < 1 || p.minutos > c.duracaoMaxMin) {
+          throw AppErro('NAO_PERMITIDO',
+              'O ciclo "${p.nome}" (${p.minutos} min) passa do tempo máximo por reserva (${c.duracaoMaxMin} min).');
+        }
+      }
+    }
+    final hhmm = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
+    if (!hhmm.hasMatch(c.bloqueioNoturnoDe) ||
+        !hhmm.hasMatch(c.bloqueioNoturnoAte)) {
+      throw const AppErro('NAO_PERMITIDO', 'Use horários no formato 00:00.');
+    }
+    e.config = c;
+  }
+
   // --------------------------------------------------------------- Fechamento
 
   bool _afetaFechamento(Reserva r, DateTime agora, DateTime? ate) =>

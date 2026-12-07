@@ -5,7 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../tema/tema.dart';
 
-/// Marca Lavanderon: o "O" é a porta redonda de uma lavadora,
+/// Marca CicloCerto: o último "o" é a porta redonda de uma lavadora,
 /// que também lembra um olho (Vision). Seção 18.8 do plano.
 class PortaLogo extends StatelessWidget {
   const PortaLogo({super.key, this.tamanho = 40, this.claro = false});
@@ -59,8 +59,8 @@ class _PortaPainter extends CustomPainter {
   bool shouldRepaint(covariant _PortaPainter old) => old.claro != claro;
 }
 
-class LogoLavanderon extends StatelessWidget {
-  const LogoLavanderon({super.key, this.altura = 28, this.claro = false, this.comAssinatura = false});
+class LogoCicloCerto extends StatelessWidget {
+  const LogoCicloCerto({super.key, this.altura = 28, this.claro = false, this.comAssinatura = false});
   final double altura;
   final bool claro;
   final bool comAssinatura;
@@ -73,12 +73,11 @@ class LogoLavanderon extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Text('Lavander', style: estilo),
+        Text('CicloCert', style: estilo),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: altura * 0.04),
+          padding: EdgeInsets.only(left: altura * 0.04),
           child: PortaLogo(tamanho: altura * 0.86, claro: claro),
         ),
-        Text('n', style: estilo),
       ],
     );
     if (!comAssinatura) return palavra;

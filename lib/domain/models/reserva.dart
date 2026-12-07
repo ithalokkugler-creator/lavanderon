@@ -79,6 +79,8 @@ class Reserva {
     this.motivoCancelamento,
     this.mensagemAcao,
     this.comboId,
+    this.duracaoPrevistaMin,
+    this.programaPrevisto,
     this.historico = const [],
   });
 
@@ -106,6 +108,14 @@ class Reserva {
   final String? comboId;
 
   bool get ehCombo => comboId != null;
+
+  /// Ciclo escolhido ao reservar (o check-in já vem com ele marcado).
+  final int? duracaoPrevistaMin;
+  final String? programaPrevisto;
+
+  /// Até quando dá para confirmar o uso antes de perder a reserva.
+  DateTime limiteConfirmacao(int toleranciaMin) =>
+      inicio.add(Duration(minutes: toleranciaMin));
 
   /// Linhas da linha do tempo, já legíveis ("18:07 · Uso confirmado no app").
   final List<String> historico;
@@ -151,6 +161,8 @@ class Reserva {
     Object? motivoCancelamento = kUnset,
     Object? mensagemAcao = kUnset,
     Object? comboId = kUnset,
+    Object? duracaoPrevistaMin = kUnset,
+    Object? programaPrevisto = kUnset,
     List<String>? historico,
   }) =>
       Reserva(
@@ -172,6 +184,10 @@ class Reserva {
             escolher<String>(motivoCancelamento, this.motivoCancelamento),
         mensagemAcao: escolher<String>(mensagemAcao, this.mensagemAcao),
         comboId: escolher<String>(comboId, this.comboId),
+        duracaoPrevistaMin:
+            escolher<int>(duracaoPrevistaMin, this.duracaoPrevistaMin),
+        programaPrevisto:
+            escolher<String>(programaPrevisto, this.programaPrevisto),
         historico: historico ?? this.historico,
       );
 }

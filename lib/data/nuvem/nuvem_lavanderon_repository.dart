@@ -245,13 +245,19 @@ class NuvemLavanderonRepository implements LavanderonRepository {
           inicio: _data(d['inicio'])!,
           tipo: TipoMaquina.values.byName(d['tipo']),
           maquinaId: d['maquinaId'],
-          origem: OrigemAcao.values.byName(d['origem'])),
+          origem: OrigemAcao.values.byName(d['origem']),
+          duracaoMin: d['duracaoMin'],
+          programa: d['programa']),
       'reservarCombo' => m.reservarCombo(
           quem: _morador(d['quem']),
           inicioLavagem: _data(d['inicioLavagem'])!,
           lavadoraId: d['lavadoraId'],
           secadoraId: d['secadoraId'],
-          origem: OrigemAcao.values.byName(d['origem'])),
+          origem: OrigemAcao.values.byName(d['origem']),
+          duracaoLavagemMin: d['duracaoLavagemMin'],
+          programaLavagem: d['programaLavagem'],
+          duracaoSecagemMin: d['duracaoSecagemMin'],
+          programaSecagem: d['programaSecagem']),
       'usarAgora' => m.usarAgora(
           quem: _morador(d['quem']),
           maquinaId: d['maquinaId'],
@@ -327,6 +333,17 @@ class NuvemLavanderonRepository implements LavanderonRepository {
           corpo: d['corpo'],
           prioridade: PrioridadeNoticia.values.byName(d['prioridade']),
           fixada: d['fixada']),
+      'editarNoticia' => m.editarNoticia(
+          id: d['id'],
+          titulo: d['titulo'],
+          corpo: d['corpo'],
+          prioridade: PrioridadeNoticia.values.byName(d['prioridade']),
+          fixada: d['fixada'],
+          avisarDeNovo: d['avisarDeNovo'] ?? false),
+      'fixarNoticia' => m.fixarNoticia(d['id'], d['fixada']),
+      'apagarNoticia' => m.apagarNoticia(d['id']),
+      'atualizarConfig' => m.atualizarConfig(
+          ConfigRegras.fromMap(Map<String, dynamic>.from(d['config'] as Map))),
       'fecharLavanderia' =>
         m.fecharLavanderia(d['motivo'], ate: _data(d['ate'])),
       'reabrirLavanderia' => m.reabrirLavanderia(),
@@ -438,6 +455,8 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     required TipoMaquina tipo,
     String? maquinaId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoMin,
+    String? programa,
   }) {
     _meuMoradorId = quem.id;
     return _enviar('reservar', {
@@ -446,6 +465,8 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       'tipo': tipo.name,
       'maquinaId': maquinaId,
       'origem': origem.name,
+      'duracaoMin': duracaoMin,
+      'programa': programa,
     });
   }
 
@@ -456,6 +477,10 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     String? lavadoraId,
     String? secadoraId,
     OrigemAcao origem = OrigemAcao.app,
+    int? duracaoLavagemMin,
+    String? programaLavagem,
+    int? duracaoSecagemMin,
+    String? programaSecagem,
   }) {
     _meuMoradorId = quem.id;
     return _enviar('reservarCombo', {
@@ -464,6 +489,10 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       'lavadoraId': lavadoraId,
       'secadoraId': secadoraId,
       'origem': origem.name,
+      'duracaoLavagemMin': duracaoLavagemMin,
+      'programaLavagem': programaLavagem,
+      'duracaoSecagemMin': duracaoSecagemMin,
+      'programaSecagem': programaSecagem,
     });
   }
 
@@ -687,6 +716,36 @@ class NuvemLavanderonRepository implements LavanderonRepository {
         'prioridade': prioridade.name,
         'fixada': fixada,
       });
+
+  @override
+  Future<void> editarNoticia({
+    required String id,
+    required String titulo,
+    required String corpo,
+    required PrioridadeNoticia prioridade,
+    required bool fixada,
+    bool avisarDeNovo = false,
+  }) =>
+      _enviar('editarNoticia', {
+        'id': id,
+        'titulo': titulo,
+        'corpo': corpo,
+        'prioridade': prioridade.name,
+        'fixada': fixada,
+        'avisarDeNovo': avisarDeNovo,
+      });
+
+  @override
+  Future<void> fixarNoticia(String id, bool fixada) =>
+      _enviar('fixarNoticia', {'id': id, 'fixada': fixada});
+
+  @override
+  Future<void> apagarNoticia(String id) =>
+      _enviar('apagarNoticia', {'id': id});
+
+  @override
+  Future<void> atualizarConfig(ConfigRegras config) =>
+      _enviar('atualizarConfig', {'config': config.toMap()});
 
   @override
   Future<int> fecharLavanderia(String motivo, {DateTime? ate}) =>

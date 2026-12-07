@@ -32,13 +32,60 @@ class GradeReserva extends ConsumerStatefulWidget {
   ConsumerState<GradeReserva> createState() => _GradeReservaState();
 }
 
+/// Ciclo escolhido: nome do programa (null = tempo livre) e minutos.
+typedef Ciclo = (String?, int);
+
 class _GradeReservaState extends ConsumerState<GradeReserva> {
   int _diaIdx = 0;
   late _Opcao _op = widget.tipoInicial == TipoMaquina.secadora ? _Opcao.secar : _Opcao.lavar;
   TipoMaquina get _tipo => _op == _Opcao.secar ? TipoMaquina.secadora : TipoMaquina.lavadora;
   final _rolagem = <String, GlobalKey>{};
+  Ciclo? _cicloLav, _cicloSec;
 
   static const _periodos = [('Madrugada', 0, Icons.bedtime_rounded), ('Manhã', 6, Icons.wb_twilight_rounded), ('Tarde', 12, Icons.wb_sunny_rounded), ('Noite', 18, Icons.nights_stay_rounded)];
+
+  /// Ciclo padrão do tipo: o "Normal" (o do meio), senão o primeiro.
+  static Ciclo _padrao(ConfigRegras? cfg, TipoMaquina t) {
+    final ps = cfg?.programas[t] ?? const <Programa>[];
+    if (ps.isEmpty) return (null, t == TipoMaquina.lavadora ? 45 : 60);
+    final p = ps.firstWhere((p) => p.nome.toLowerCase() == 'normal', orElse: () => ps[ps.length ~/ 2]);
+    return (p.nome, p.minutos);
+  }
+
+  /// Grade de hoje + amanhã, para reservas que passam da meia-noite.
+  List<SlotGrade> _seq(DateTime dia, TipoMaquina t) => [
+        ...?ref.watch(gradeProvider((dia, t))).value,
+        ...?ref.watch(gradeProvider((dia.add(const Duration(days: 1)), t))).value,
+      ];
+
+  /// [n] horários seguidos a partir de [inicio]: cada máquina conta como
+  /// livre só se estiver livre em todos eles.
+  static SlotGrade? _periodo(List<SlotGrade> seq, DateTime inicio, int n) {
+    final i = seq.indexWhere((s) => s.inicio == inicio);
+    if (i < 0 || i + n > seq.length) return null;
+    final partes = seq.sublist(i, i + n);
+    final base = partes.first;
+    final maquinas = [
+      for (final m in base.maquinas)
+        SlotMaquina(
+          maquinaId: m.maquinaId,
+          nome: m.nome,
+          livre: partes.every((p) => p.maquinas.any((x) => x.maquinaId == m.maquinaId && x.livre)),
+          aptoReserva: m.aptoReserva,
+          motivoIndisponivel: m.motivoIndisponivel,
+        ),
+    ];
+    return SlotGrade(
+      inicio: base.inicio,
+      fim: partes.last.fim,
+      tipo: base.tipo,
+      livres: maquinas.where((m) => m.livre).length,
+      total: base.total,
+      passado: base.passado,
+      fechado: base.fechado,
+      maquinas: maquinas,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,14 +97,20 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
     final grade = ref.watch(gradeProvider((dia, _tipo)));
     final ctx = ref.watch(contextoAcaoProvider);
     final ativo = ref.watch(aptoAtivoProvider);
-    // Secadoras do horário seguinte (combo e sugestão "secar logo depois"). 23:00 → 00:00 do dia seguinte.
-    final secHoje = _tipo == TipoMaquina.lavadora ? ref.watch(gradeProvider((dia, TipoMaquina.secadora))).value ?? const <SlotGrade>[] : const <SlotGrade>[];
-    final secAmanha = _tipo == TipoMaquina.lavadora ? ref.watch(gradeProvider((dia.add(const Duration(days: 1)), TipoMaquina.secadora))).value ?? const <SlotGrade>[] : const <SlotGrade>[];
-    int secadorasApos(SlotGrade s) {
-      final x = [...secHoje, ...secAmanha].where((y) => y.inicio == s.fim).firstOrNull;
+    final cicloLav = _cicloLav ?? _padrao(cfg, TipoMaquina.lavadora);
+    final cicloSec = _cicloSec ?? _padrao(cfg, TipoMaquina.secadora);
+    final ciclo = _tipo == TipoMaquina.lavadora ? cicloLav : cicloSec;
+    int horarios(Ciclo c) => cfg?.horariosPara(c.$2) ?? 1;
+    final seqTipo = _seq(dia, _tipo);
+    final seqSec = _tipo == TipoMaquina.lavadora ? _seq(dia, TipoMaquina.secadora) : const <SlotGrade>[];
+    // Secagem logo depois do fim da lavagem.
+    SlotGrade? secagemApos(SlotGrade lav) => _periodo(seqSec, lav.fim, horarios(cicloSec));
+    int secadorasApos(SlotGrade lav) {
+      final x = secagemApos(lav);
       return x == null || x.passado || x.fechado ? 0 : x.livres;
     }
 
+    final max = cfg?.duracaoMaxMin ?? 150;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!ativo) const Padding(padding: EdgeInsets.only(bottom: 12), child: FaixaAlerta(cor: Cores.problema, icone: Icons.block_rounded, titulo: 'Reservas indisponíveis', texto: 'A lavanderia não está ativa para o seu apartamento.')),
       SizedBox(
@@ -88,12 +141,37 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
         selected: {_op},
         onSelectionChanged: (s) => setState(() => _op = s.first),
       ),
-      if (_op == _Opcao.combo)
-        const Padding(
-          padding: EdgeInsets.only(top: 10),
-          child: Text('Reserve a lavadora e, no horário seguinte, uma secadora, de uma vez só.', style: TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 14),
+      if (_op != _Opcao.secar)
+        SeletorCiclo(
+          rotulo: _op == _Opcao.combo ? 'Tempo da lavagem' : 'Quanto tempo vai lavar?',
+          tipo: TipoMaquina.lavadora,
+          programas: cfg?.programas[TipoMaquina.lavadora] ?? const [],
+          atual: cicloLav,
+          maxMin: max,
+          onChanged: (c) => setState(() => _cicloLav = c),
         ),
-      const SizedBox(height: 12),
+      if (_op != _Opcao.lavar) ...[
+        if (_op == _Opcao.combo) const SizedBox(height: 10),
+        SeletorCiclo(
+          rotulo: _op == _Opcao.combo ? 'Tempo da secagem' : 'Quanto tempo vai secar?',
+          tipo: TipoMaquina.secadora,
+          programas: cfg?.programas[TipoMaquina.secadora] ?? const [],
+          atual: cicloSec,
+          maxMin: max,
+          onChanged: (c) => setState(() => _cicloSec = c),
+        ),
+      ],
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(
+          _op == _Opcao.combo
+              ? 'A secadora fica reservada a partir do horário em que a lavagem termina.'
+              : (horarios(ciclo) > 1 ? 'Esse ciclo ocupa ${horarios(ciclo)} horários seguidos da máquina.' : 'Esse ciclo cabe em um horário.'),
+          style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w600),
+        ),
+      ),
+      const SizedBox(height: 4),
       grade.when(
         loading: () => const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())),
         error: (e, _) => Text('$e'),
@@ -101,7 +179,12 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
           // Horários que já terminaram não aparecem. O horário em andamento vira o cartão "Agora".
           final futuros = slots.where((s) => s.fim.isAfter(agora)).toList();
           final atual = futuros.where((s) => !s.inicio.isAfter(agora)).firstOrNull;
-          final proximos = futuros.where((s) => s.inicio.isAfter(agora)).toList();
+          // Cada horário vira o período inteiro do ciclo escolhido.
+          final proximos = [
+            for (final s in futuros.where((s) => s.inicio.isAfter(agora)))
+              _periodo(seqTipo, s.inicio, horarios(ciclo)) ??
+                  SlotGrade(inicio: s.inicio, fim: s.fim, tipo: s.tipo, livres: 0, total: s.total, passado: s.passado, fechado: s.fechado),
+          ];
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (atual != null) ...[
               const SizedBox(height: 6),
@@ -131,13 +214,13 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
                                 secadoras: secadorasApos(s),
                                 grande: widget.grande,
                                 habilitado: ctx != null && ativo,
-                                onTap: () => _confirmar(s, ctx!, secadorasDepois: secadorasApos(s), comboObrigatorio: true),
+                                onTap: () => _confirmar(s, ctx!, cfg, ciclo: cicloLav, cicloSec: cicloSec, secagem: secagemApos(s), comboObrigatorio: true),
                               )
                             : _CelulaSlot(
                                 slot: s,
                                 grande: widget.grande,
                                 habilitado: ctx != null && ativo,
-                                onTap: () => _confirmar(s, ctx!, secadorasDepois: _tipo == TipoMaquina.lavadora ? secadorasApos(s) : 0),
+                                onTap: () => _confirmar(s, ctx!, cfg, ciclo: ciclo, cicloSec: cicloSec, secagem: _tipo == TipoMaquina.lavadora ? secagemApos(s) : null),
                               ),
                       ),
                   ]);
@@ -149,32 +232,47 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
     ]);
   }
 
-  /// Confirmação da reserva. Para lavagem, oferece "Secar logo depois" (combo, RN-24)
-  /// já marcado quando há secadora livre no horário seguinte.
-  Future<void> _confirmar(SlotGrade s, ContextoAcao ctx, {int secadorasDepois = 0, bool comboObrigatorio = false}) async {
-    String? escolhida;
-    var combo = comboObrigatorio || secadorasDepois > 0;
-    final podeCombo = s.tipo == TipoMaquina.lavadora && secadorasDepois > 0;
+  /// Confirmação da reserva. Para lavagem, oferece "Secar logo depois" (combo,
+  /// RN-24) já marcado quando há secadora livre quando a lavagem terminar.
+  Future<void> _confirmar(SlotGrade s, ContextoAcao ctx, ConfigRegras? cfg,
+      {required Ciclo ciclo, required Ciclo cicloSec, SlotGrade? secagem, bool comboObrigatorio = false}) async {
+    String? escolhida, secadora;
+    final secLivres = secagem == null || secagem.passado || secagem.fechado ? const <SlotMaquina>[] : secagem.maquinas.where((m) => m.livre).toList();
+    var combo = comboObrigatorio || secLivres.isNotEmpty;
+    final podeCombo = s.tipo == TipoMaquina.lavadora && secLivres.isNotEmpty;
     final agora = ref.read(lavanderonRepositoryProvider).agoraAtual;
-    final fimSec = s.fim.add(s.fim.difference(s.inicio));
-    final r = await showModalBottomSheet<(Reserva, Reserva?)>(
-      context: context,
-      isScrollControlled: true,
-      builder: (c) => StatefulBuilder(builder: (c, set) {
+    final toler = cfg?.toleranciaMin ?? 15;
+    final antes = cfg?.checkinAntesMin ?? 10;
+    String txtCiclo(Ciclo c) => '${c.$1 != null ? '${c.$1}, ' : ''}${Fmt.minutos(c.$2)}';
+    final r = await abrirFolha<(Reserva, Reserva?)>(
+      context,
+      (c) => StatefulBuilder(builder: (c, set) {
         final livres = s.maquinas.where((m) => m.livre).toList();
         final fazendoCombo = combo && podeCombo;
+        Widget escolha(String titulo, String? valor, List<SlotMaquina> lista, ValueChanged<String?> mudar) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const SizedBox(height: 12),
+              Text(titulo, style: const TextStyle(fontWeight: FontWeight.w800)),
+              RadioGroup<String?>(
+                groupValue: valor,
+                onChanged: (v) => set(() => mudar(v)),
+                child: Column(children: [
+                  const RadioListTile<String?>(value: null, title: Text('Qualquer uma', style: TextStyle(fontWeight: FontWeight.w800)), subtitle: Text('Escolhemos a menos usada no mês')),
+                  for (final m in lista) RadioListTile<String?>(value: m.maquinaId, title: Text(m.nome)),
+                ]),
+              ),
+            ]);
         return SafeArea(
-          child: SingleChildScrollView(
+          child: Padding(
             padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(fazendoCombo ? 'Confirmar lavar + secar' : 'Confirmar reserva', style: Theme.of(c).textTheme.titleLarge),
               const SizedBox(height: 6),
-              LinhaInfo(iconeTipo(s.tipo), '${verboTipo(s.tipo)} · ${Fmt.intervalo(s.inicio, s.fim, agora)}'),
-              if (fazendoCombo) LinhaInfo(Icons.dry_rounded, 'Secar · ${Fmt.hora(s.fim)}–${Fmt.hora(fimSec)} · secadora escolhida automaticamente'),
+              LinhaInfo(iconeTipo(s.tipo), '${verboTipo(s.tipo)} · ${Fmt.intervalo(s.inicio, s.fim, agora)} · ${txtCiclo(ciclo)}'),
+              if (fazendoCombo) LinhaInfo(Icons.dry_rounded, 'Secar · ${Fmt.hora(secagem!.inicio)}–${Fmt.hora(secagem.fim)} · ${txtCiclo(cicloSec)}'),
               if (comboObrigatorio && !podeCombo)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
-                  child: FaixaAlerta(cor: Cores.reservada, icone: Icons.info_outline_rounded, titulo: 'Sem secadora livre no horário seguinte', texto: 'Dá para reservar só a lavagem, ou escolha outro horário.'),
+                  child: FaixaAlerta(cor: Cores.reservada, icone: Icons.info_outline_rounded, titulo: 'Sem secadora livre quando a lavagem termina', texto: 'Dá para reservar só a lavagem, escolher um tempo de secagem menor ou outro horário.'),
                 ),
               if (podeCombo && !comboObrigatorio) ...[
                 const SizedBox(height: 10),
@@ -188,20 +286,19 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
                     value: combo,
                     onChanged: (v) => set(() => combo = v ?? false),
                     secondary: const Icon(Icons.dry_rounded, color: Color(0xFF00838F)),
-                    title: Text('Secar logo depois · ${Fmt.hora(s.fim)}–${Fmt.hora(fimSec)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                    subtitle: Text(secadorasDepois == 1 ? '1 secadora livre nesse horário' : '$secadorasDepois secadoras livres nesse horário'),
+                    title: Text('Secar logo depois · ${Fmt.hora(secagem!.inicio)}–${Fmt.hora(secagem.fim)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                    subtitle: Text('${secLivres.length == 1 ? '1 secadora livre' : '${secLivres.length} secadoras livres'} · ${txtCiclo(cicloSec)}'),
                   ),
                 ),
               ],
-              const SizedBox(height: 12),
-              Text(fazendoCombo ? 'Qual lavadora?' : 'Qual máquina?', style: const TextStyle(fontWeight: FontWeight.w800)),
-              RadioGroup<String?>(
-                groupValue: escolhida,
-                onChanged: (v) => set(() => escolhida = v),
-                child: Column(children: [
-                  const RadioListTile<String?>(value: null, title: Text('Qualquer máquina', style: TextStyle(fontWeight: FontWeight.w800)), subtitle: Text('Escolhemos a menos usada no mês')),
-                  for (final m in livres) RadioListTile<String?>(value: m.maquinaId, title: Text(m.nome)),
-                ]),
+              escolha(fazendoCombo ? 'Qual lavadora?' : 'Qual máquina?', escolhida, livres, (v) => escolhida = v),
+              if (fazendoCombo) escolha('Qual secadora?', secadora, secLivres, (v) => secadora = v),
+              const SizedBox(height: 8),
+              FaixaAlerta(
+                cor: Cores.marca,
+                icone: Icons.timer_outlined,
+                titulo: 'Confirme o uso até ${Fmt.hora(s.inicio.add(Duration(minutes: toler)))}',
+                texto: 'Dá para confirmar a partir das ${Fmt.hora(s.inicio.subtract(Duration(minutes: antes)))}. Sem confirmação em até $toler min depois do início, a reserva é perdida e a máquina liberada.',
               ),
               const SizedBox(height: 12),
               BotaoAcao(
@@ -210,10 +307,20 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
                 onPressed: () async {
                   final repo = ref.read(lavanderonRepositoryProvider);
                   if (fazendoCombo) {
-                    final (lav, sec) = await repo.reservarCombo(quem: ctx.quem, inicioLavagem: s.inicio, lavadoraId: escolhida, origem: ctx.origem);
+                    final (lav, sec) = await repo.reservarCombo(
+                      quem: ctx.quem,
+                      inicioLavagem: s.inicio,
+                      lavadoraId: escolhida,
+                      secadoraId: secadora,
+                      origem: ctx.origem,
+                      duracaoLavagemMin: ciclo.$2,
+                      programaLavagem: ciclo.$1,
+                      duracaoSecagemMin: cicloSec.$2,
+                      programaSecagem: cicloSec.$1,
+                    );
                     if (c.mounted) Navigator.pop(c, (lav, sec));
                   } else {
-                    final res = await repo.reservar(quem: ctx.quem, inicio: s.inicio, tipo: s.tipo, maquinaId: escolhida, origem: ctx.origem);
+                    final res = await repo.reservar(quem: ctx.quem, inicio: s.inicio, tipo: s.tipo, maquinaId: escolhida, origem: ctx.origem, duracaoMin: ciclo.$2, programa: ciclo.$1);
                     if (c.mounted) Navigator.pop(c, (res, null));
                   }
                 },
@@ -224,15 +331,82 @@ class _GradeReservaState extends ConsumerState<GradeReserva> {
       }),
     );
     if (r == null || !mounted) return;
-    final (principal, secagem) = r;
+    final (principal, secagemFeita) = r;
     mostrarSucesso(
       context,
-      secagem == null
-          ? 'Reservado! ${principal.maquinaNome}, ${Fmt.intervalo(principal.inicio, principal.fim, agora)}.'
-          : 'Reservado! ${principal.maquinaNome} às ${Fmt.hora(principal.inicio)} e ${secagem.maquinaNome} às ${Fmt.hora(secagem.inicio)}.',
+      secagemFeita == null
+          ? 'Reservado! ${principal.maquinaNome}, ${Fmt.intervalo(principal.inicio, principal.fim, agora)}. Confirme o uso até ${Fmt.hora(principal.inicio.add(Duration(minutes: toler)))}.'
+          : 'Reservado! ${principal.maquinaNome} às ${Fmt.hora(principal.inicio)} e ${secagemFeita.maquinaNome} às ${Fmt.hora(secagemFeita.inicio)}.',
     );
     widget.aoReservar?.call(principal);
   }
+}
+
+/// Escolha do tempo do ciclo: os programas do síndico + "Outro tempo".
+class SeletorCiclo extends StatelessWidget {
+  const SeletorCiclo({super.key, required this.rotulo, required this.tipo, required this.programas, required this.atual, required this.maxMin, required this.onChanged});
+  final String rotulo;
+  final TipoMaquina tipo;
+  final List<Programa> programas;
+  final Ciclo atual;
+  final int maxMin;
+  final ValueChanged<Ciclo> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ehPrograma = programas.any((p) => p.nome == atual.$1 && p.minutos == atual.$2);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(iconeTipo(tipo), size: 18, color: Cores.marca),
+        const SizedBox(width: 8),
+        Text(rotulo, style: const TextStyle(fontWeight: FontWeight.w800)),
+      ]),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final p in programas)
+          ChoiceChip(
+            label: Text('${p.nome} · ${Fmt.minutos(p.minutos)}'),
+            selected: ehPrograma && atual.$1 == p.nome,
+            onSelected: (_) => onChanged((p.nome, p.minutos)),
+          ),
+        ChoiceChip(
+          avatar: Icon(Icons.tune_rounded, size: 18, color: !ehPrograma ? Colors.white : Cores.marca),
+          label: Text(ehPrograma ? 'Outro tempo' : 'Outro · ${Fmt.minutos(atual.$2)}'),
+          selected: !ehPrograma,
+          onSelected: (_) async {
+            final m = await pedirMinutos(context, titulo: 'Quanto tempo o ciclo leva?', inicial: atual.$2, max: maxMin);
+            if (m != null) onChanged((null, m));
+          },
+        ),
+      ]),
+    ]);
+  }
+}
+
+/// Diálogo com − / + de 5 em 5 minutos.
+Future<int?> pedirMinutos(BuildContext context, {required String titulo, required int inicial, int min = 5, required int max, int passo = 5, String? nota}) {
+  var v = inicial.clamp(min, max);
+  return showDialog<int>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text(titulo),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            IconButton.filledTonal(onPressed: v > min ? () => set(() => v = (v - passo).clamp(min, max)) : null, icon: const Icon(Icons.remove)),
+            SizedBox(width: 130, child: Text(Fmt.minutos(v), textAlign: TextAlign.center, style: Theme.of(c).textTheme.headlineSmall)),
+            IconButton.filledTonal(onPressed: v < max ? () => set(() => v = (v + passo).clamp(min, max)) : null, icon: const Icon(Icons.add)),
+          ]),
+          const SizedBox(height: 10),
+          Text(nota ?? 'Máximo por reserva: ${Fmt.minutos(max)} (definido pelo síndico).', textAlign: TextAlign.center, style: const TextStyle(color: Cores.textoSuave, fontSize: 13)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(c, v), child: const Text('Usar esse tempo')),
+        ],
+      ),
+    ),
+  );
 }
 
 enum _Opcao {

@@ -12,31 +12,37 @@ import 'relatar_paginas.dart';
 /// Fluxos compartilhados entre celular, computador e tablet.
 /// Abrem folhas e páginas com o Navigator, sem depender das rotas de cada modo.
 
-Future<(String?, int)?> escolherPrograma(BuildContext context, WidgetRef ref, TipoMaquina tipo, {String titulo = 'Quanto tempo o visor da máquina mostra?', String? nota}) async {
+Future<(String?, int)?> escolherPrograma(BuildContext context, WidgetRef ref, TipoMaquina tipo,
+    {String titulo = 'Quanto tempo o visor da máquina mostra?', String? nota, int? inicialMin, String? inicialNome}) async {
   final cfg = await ref.read(lavanderonRepositoryProvider).config().first;
   final programas = cfg.programas[tipo] ?? const <Programa>[];
   if (!context.mounted) return null;
-  return showModalBottomSheet<(String?, int)>(
-    context: context,
-    isScrollControlled: true,
-    builder: (c) => _FolhaPrograma(tipo: tipo, programas: programas, titulo: titulo, nota: nota),
+  return abrirFolha<(String?, int)>(
+    context,
+    (c) => _FolhaPrograma(tipo: tipo, programas: programas, titulo: titulo, nota: nota, maxMin: cfg.duracaoMaxMin, inicialMin: inicialMin, inicialNome: inicialNome),
   );
 }
 
 class _FolhaPrograma extends StatefulWidget {
-  const _FolhaPrograma({required this.tipo, required this.programas, required this.titulo, this.nota});
+  const _FolhaPrograma({required this.tipo, required this.programas, required this.titulo, this.nota, required this.maxMin, this.inicialMin, this.inicialNome});
   final TipoMaquina tipo;
   final List<Programa> programas;
   final String titulo;
   final String? nota;
+  final int maxMin;
+
+  /// Ciclo escolhido na reserva (vem marcado).
+  final int? inicialMin;
+  final String? inicialNome;
   @override
   State<_FolhaPrograma> createState() => _FolhaProgramaState();
 }
 
 class _FolhaProgramaState extends State<_FolhaPrograma> {
-  late int _min = widget.programas.length > 1 ? widget.programas[1].minutos : (widget.programas.isEmpty ? 45 : widget.programas.first.minutos);
-  late String? _nome = widget.programas.length > 1 ? widget.programas[1].nome : null;
-  bool _outro = false;
+  Programa? get _meio => widget.programas.isEmpty ? null : widget.programas[widget.programas.length > 1 ? 1 : 0];
+  late int _min = widget.inicialMin ?? _meio?.minutos ?? 45;
+  late String? _nome = widget.inicialMin != null ? widget.inicialNome : _meio?.nome;
+  late bool _outro = widget.inicialMin != null && !widget.programas.any((p) => p.nome == widget.inicialNome && p.minutos == widget.inicialMin);
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +86,7 @@ class _FolhaProgramaState extends State<_FolhaPrograma> {
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               IconButton.filledTonal(onPressed: _min > 5 ? () => setState(() => _min -= 5) : null, icon: const Icon(Icons.remove)),
               SizedBox(width: 130, child: Text(Fmt.minutos(_min), textAlign: TextAlign.center, style: t.headlineSmall)),
-              IconButton.filledTonal(onPressed: _min < 180 ? () => setState(() => _min += 5) : null, icon: const Icon(Icons.add)),
+              IconButton.filledTonal(onPressed: _min + 5 <= widget.maxMin ? () => setState(() => _min += 5) : null, icon: const Icon(Icons.add)),
             ]),
           ],
           const SizedBox(height: 22),
@@ -127,6 +133,8 @@ Future<bool> fluxoConfirmarUso(BuildContext context, WidgetRef ref, Reserva r, C
     context,
     ref,
     r.tipo,
+    inicialMin: r.duracaoPrevistaMin,
+    inicialNome: r.programaPrevisto,
     titulo: maquinaId == null ? 'Quanto tempo o visor da máquina mostra?' : 'Começar agora: quanto tempo o visor mostra?',
     nota: maquinaId == null
         ? null
