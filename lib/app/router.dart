@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../ui/dominio.dart';
+import '../ui/telas/convite_tela.dart';
 import '../ui/telas/entrada_tela.dart';
 import '../ui/telas/morador/conteudo_telas.dart';
 import '../ui/telas/morador/inicio_tela.dart';
@@ -11,6 +12,16 @@ import '../ui/telas/morador/maquina_tela.dart';
 import '../ui/telas/morador/reserva_tela.dart';
 import '../ui/telas/morador/reservar_tela.dart';
 import '../ui/telas/morador/shell_morador.dart';
+import '../ui/telas/plataforma/auditoria_tela.dart';
+import '../ui/telas/plataforma/condominios_tela.dart';
+import '../ui/telas/plataforma/config_plataforma.dart';
+import '../ui/telas/plataforma/ferramentas_tela.dart';
+import '../ui/telas/plataforma/ficha_condominio.dart';
+import '../ui/telas/plataforma/modelos_tela.dart';
+import '../ui/telas/plataforma/novo_condominio.dart';
+import '../ui/telas/plataforma/painel_plataforma.dart';
+import '../ui/telas/plataforma/plataforma_shell.dart';
+import '../ui/telas/sindico/sindico_equipe.dart';
 import '../ui/telas/sindico/sindico_gestao.dart';
 import '../ui/telas/sindico/sindico_moradores.dart';
 import '../ui/telas/sindico/sindico_operacao.dart';
@@ -27,6 +38,7 @@ String? permissaoDaRota(String rota) => switch (rota) {
       '/sindico/comunicados' => Permissoes.comunicadosPublicar,
       '/sindico/estatisticas' => Permissoes.estatisticasVer,
       '/sindico/config' => Permissoes.regrasEditar,
+      '/sindico/equipe' => Permissoes.equipeGerenciar,
       _ => null,
     };
 
@@ -46,9 +58,15 @@ final routerProvider = Provider<GoRouter>((ref) {
       final s = ref.read(sessaoProvider);
       final p = state.uri.path;
       final equipe = s.perfil == Perfil.sindico && s.adminNome != null;
-      if (p == '/' || p.isEmpty) return equipe ? '/sindico/painel' : '/entrar';
+      // Dono/suporte da CicloCerto com a Área da Plataforma disponível.
+      final plataforma = equipe &&
+          (s.membro?.plataforma ?? false) &&
+          ref.read(plataformaRepositoryProvider) != null;
+      final inicio = plataforma ? '/plataforma/painel' : '/sindico/painel';
+      if (p == '/' || p.isEmpty) return equipe ? inicio : '/entrar';
       // Equipe logada com e-mail (nuvem) vai direto ao painel.
-      if (p == '/entrar' && equipe && s.membro != null) return '/sindico/painel';
+      if (p == '/entrar' && equipe && s.membro != null) return inicio;
+      if (p.startsWith('/plataforma') && !plataforma) return '/entrar';
       if (p.startsWith('/m/') && (s.perfil != Perfil.morador || s.morador == null)) return '/entrar';
       if (p.startsWith('/sindico') && !equipe) return '/entrar';
       final exigida = permissaoDaRota(p);
@@ -59,6 +77,20 @@ final routerProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/entrar', builder: (_, _) => const EntradaTela()),
       GoRoute(path: '/tablet', builder: (_, _) => const TabletTela()),
+      GoRoute(path: '/convite/:token', builder: (_, s) => ConviteTela(token: s.pathParameters['token']!)),
+      ShellRoute(
+        builder: (context, state, child) => ShellPlataforma(local: state.uri.path, child: child),
+        routes: [
+          GoRoute(path: '/plataforma/painel', pageBuilder: (_, s) => semTransicao(const PainelPlataformaTela(), s)),
+          GoRoute(path: '/plataforma/condominios', pageBuilder: (_, s) => semTransicao(const CondominiosTela(), s)),
+          GoRoute(path: '/plataforma/novo', pageBuilder: (_, s) => semTransicao(const NovoCondominioTela(), s)),
+          GoRoute(path: '/plataforma/condominio/:id', pageBuilder: (_, s) => semTransicao(FichaCondominioTela(condoId: s.pathParameters['id']!), s)),
+          GoRoute(path: '/plataforma/ferramentas', pageBuilder: (_, s) => semTransicao(const FerramentasTela(), s)),
+          GoRoute(path: '/plataforma/modelos', pageBuilder: (_, s) => semTransicao(const ModelosTela(), s)),
+          GoRoute(path: '/plataforma/auditoria', pageBuilder: (_, s) => semTransicao(const AuditoriaTela(), s)),
+          GoRoute(path: '/plataforma/config', pageBuilder: (_, s) => semTransicao(const ConfigPlataformaTela(), s)),
+        ],
+      ),
       ShellRoute(
         builder: (context, state, child) => ShellMorador(local: state.uri.path, child: child),
         routes: [
@@ -97,6 +129,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/sindico/comunicados', pageBuilder: (_, s) => semTransicao(const ComunicadosSindicoTela(), s)),
           GoRoute(path: '/sindico/estatisticas', pageBuilder: (_, s) => semTransicao(const EstatisticasSindicoTela(), s)),
           GoRoute(path: '/sindico/config', pageBuilder: (_, s) => semTransicao(const ConfigSindicoTela(), s)),
+          GoRoute(path: '/sindico/equipe', pageBuilder: (_, s) => semTransicao(const EquipeSindicoTela(), s)),
         ],
       ),
     ],

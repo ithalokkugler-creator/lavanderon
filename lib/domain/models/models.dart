@@ -6,5 +6,6 @@ export 'estatisticas.dart';
 export 'maquina.dart';
 export 'ocorrencia.dart';
 export 'permissoes.dart';
+export 'plataforma.dart';
 export 'pessoas.dart';
 export 'reserva.dart';

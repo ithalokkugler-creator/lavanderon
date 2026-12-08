@@ -13,6 +13,8 @@ class FaixaRegra {
   /// Regra fixada pela plataforma: o síndico não muda.
   final bool travada;
 
+  bool permite(int v) => !travada && v >= min && v <= max;
+
   Mapa toMap() => {'min': min, 'max': max, if (travada) 'travada': true};
   static FaixaRegra fromMap(Map m) => FaixaRegra(
         (m['min'] as num).toInt(),
@@ -23,10 +25,20 @@ class FaixaRegra {
 
 /// Travas das regras de um condomínio. Chave = nome do campo em
 /// `ConfigRegras.toMap()` ("toleranciaMin"). Regra sem trava = só o limite
-/// técnico do código. Usadas pela tela de configurações na Fase 1.
+/// técnico do código (`camposRegras`). O motor confere as travas quando o
+/// síndico muda uma regra; a plataforma passa por cima (só o limite técnico).
 class TravasRegras {
   const TravasRegras([this.faixas = const {}]);
   final Map<String, FaixaRegra> faixas;
+
+  FaixaRegra? de(String chave) => faixas[chave];
+
+  /// Cópia com a faixa de [chave] trocada ([faixa] `null` = sem trava).
+  TravasRegras com(String chave, FaixaRegra? faixa) => TravasRegras({
+        for (final e in faixas.entries)
+          if (e.key != chave) e.key: e.value,
+        chave: ?faixa,
+      });
 
   /// Travas sugeridas na seção 4.5 da preparação.
   static const padrao = TravasRegras({
@@ -159,8 +171,17 @@ class InfoCondominio {
     this.temBlocos = false,
     this.recursos = Recursos.padrao,
     this.travas = const TravasRegras(),
+    this.personalizadas = const {},
     this.demonstracao = false,
+    this.suspensao,
   });
+
+  /// Regras que o síndico mudou (as outras seguem o padrão da plataforma;
+  /// tarefas em massa podem pular as personalizadas).
+  final Set<String> personalizadas;
+
+  /// Mensagem da CicloCerto quando o condomínio está suspenso.
+  final String? suspensao;
 
   /// Condomínio com dados fictícios (demonstração ou piloto de exemplo).
   final bool demonstracao;

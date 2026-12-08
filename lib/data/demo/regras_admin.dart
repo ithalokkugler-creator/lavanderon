@@ -211,29 +211,41 @@ class RegrasAdmin {
 
   // ------------------------------------------------------------ Configuração
 
-  void atualizarConfig(ConfigRegras c) {
-    void faixa(int v, int min, int max, String nome) {
-      if (v < min || v > max) {
-        throw AppErro('NAO_PERMITIDO', '$nome deve ficar entre $min e $max.');
+  /// Troca as regras. O síndico fica dentro das travas do condomínio
+  /// (só nas regras que mudou: um valor antigo fora da faixa não o impede de
+  /// mexer em outra); a plataforma ([plataforma]) só esbarra nos limites
+  /// técnicos do código.
+  void atualizarConfig(ConfigRegras c, {bool plataforma = false}) {
+    for (final campo in camposRegras) {
+      final v = campo.ler(c);
+      if (v < campo.min || v > campo.max) {
+        throw AppErro('NAO_PERMITIDO',
+            '${campo.rotulo} deve ficar entre ${campo.formatar(campo.min)} e ${campo.formatar(campo.max)}.');
       }
     }
-
-    faixa(c.slotMin, 15, 120, 'A duração do horário (min)');
+    final mudadas = [
+      for (final campo in camposRegras)
+        if (campo.ler(c) != campo.ler(e.config)) campo,
+    ];
+    if (!plataforma) {
+      for (final campo in mudadas) {
+        final f = e.travas.de(campo.chave);
+        if (f == null) continue;
+        final v = campo.ler(c);
+        if (f.travada) {
+          throw AppErro('REGRA_TRAVADA',
+              '"${campo.rotulo}" é definida pela CicloCerto. Fale com o suporte para mudar.');
+        }
+        if (!f.permite(v)) {
+          throw AppErro('FORA_DA_FAIXA',
+              '${campo.rotulo} deve ficar entre ${campo.formatar(f.min)} e ${campo.formatar(f.max)} neste condomínio.');
+        }
+      }
+    }
     if ((24 * 60) % c.slotMin != 0) {
       throw const AppErro('NAO_PERMITIDO',
           'A duração do horário precisa dividir o dia certinho (15, 30, 60 ou 120 min, por exemplo).');
     }
-    faixa(c.antecedenciaDias, 1, 30, 'A antecedência máxima (dias)');
-    faixa(c.lavagensDia, 1, 20, 'Lavagens por dia');
-    faixa(c.secagensDia, 1, 20, 'Secagens por dia');
-    faixa(c.lavagensSemana, 1, 100, 'Lavagens por semana');
-    faixa(c.secagensSemana, 1, 100, 'Secagens por semana');
-    faixa(c.futurasMax, 1, 50, 'Reservas futuras');
-    faixa(c.duracaoMaxMin, 30, 360, 'O tempo máximo por reserva (min)');
-    faixa(c.checkinAntesMin, 0, 60, 'Confirmar antes (min)');
-    faixa(c.toleranciaMin, 5, 60, 'A tolerância (min)');
-    faixa(c.prazoRetiradaMin, 0, 120, 'O prazo de retirada (min)');
-    faixa(c.avisoAntesMin, 0, 30, 'O aviso antes de ficar pronta (min)');
     for (final t in TipoMaquina.values) {
       final ps = c.programas[t] ?? const <Programa>[];
       if (ps.isEmpty) {
@@ -255,7 +267,66 @@ class RegrasAdmin {
         !hhmm.hasMatch(c.bloqueioNoturnoAte)) {
       throw const AppErro('NAO_PERMITIDO', 'Use horários no formato 00:00.');
     }
+    if (plataforma) {
+      // A plataforma pôs o valor padrão de volta: deixa de ser personalizada.
+      e.personalizadas.removeAll(mudadas.map((m) => m.chave));
+    } else {
+      e.personalizadas.addAll(mudadas.map((m) => m.chave));
+    }
     e.config = c;
+  }
+
+  /// Plataforma: nome do condomínio ("Residencial Aurora" / "Aurora").
+  void atualizarDados(String nome, String nomeCurto) {
+    if (nome.trim().isEmpty || nomeCurto.trim().isEmpty) {
+      throw const AppErro('NAO_PERMITIDO', 'Preencha o nome e o nome curto.');
+    }
+    e.nome = nome.trim();
+    e.nomeCurto = nomeCurto.trim();
+  }
+
+  /// Plataforma: troca as faixas que o síndico pode usar.
+  void atualizarTravas(TravasRegras t) {
+    for (final en in t.faixas.entries) {
+      final campo = CampoRegra.porChave(en.key);
+      if (campo == null) {
+        throw AppErro('NAO_PERMITIDO', 'Regra desconhecida: ${en.key}.');
+      }
+      final f = en.value;
+      if (f.min > f.max || f.min < campo.min || f.max > campo.max) {
+        throw AppErro('NAO_PERMITIDO',
+            'A faixa de "${campo.rotulo}" deve ficar entre ${campo.formatar(campo.min)} e ${campo.formatar(campo.max)}.');
+      }
+    }
+    e.travas = t;
+  }
+
+  /// Plataforma: suspende o condomínio (ex.: sem pagamento). Funciona como
+  /// um fechamento sem fim que o síndico não reabre. Devolve quantas
+  /// reservas foram canceladas.
+  int suspender(String mensagem) {
+    if (mensagem.trim().isEmpty) {
+      throw const AppErro('NAO_PERMITIDO', 'Escreva a mensagem que os moradores vão ver.');
+    }
+    return fecharLavanderia(mensagem.trim(), plataforma: true);
+  }
+
+  /// Plataforma: tira a suspensão (a lavanderia volta a abrir).
+  void reativar() {
+    final agora = e.agora;
+    for (var i = 0; i < e.fechamentos.length; i++) {
+      final f = e.fechamentos[i];
+      if (f.ativo && f.plataforma) {
+        e.fechamentos[i] = f.copyWith(ativo: false, fim: agora);
+      }
+    }
+  }
+
+  void _conferirSuspensao() {
+    if (e.fechamentos.any((f) => f.ativo && f.plataforma)) {
+      throw const AppErro('SUSPENSO',
+          'A lavanderia está suspensa pela CicloCerto. Fale com o suporte.');
+    }
   }
 
   // --------------------------------------------------------------- Fechamento
@@ -271,7 +342,8 @@ class RegrasAdmin {
     return e.reservas.values.where((r) => _afetaFechamento(r, agora, ate)).length;
   }
 
-  int fecharLavanderia(String motivo, {DateTime? ate}) {
+  int fecharLavanderia(String motivo, {DateTime? ate, bool plataforma = false}) {
+    if (!plataforma) _conferirSuspensao();
     final agora = e.agora;
     for (var i = 0; i < e.fechamentos.length; i++) {
       if (e.fechamentos[i].ativo) {
@@ -283,6 +355,7 @@ class RegrasAdmin {
       motivo: motivo,
       inicio: agora,
       fim: ate,
+      plataforma: plataforma,
     ));
     final alvo = e.reservas.values
         .where((r) => _afetaFechamento(r, agora, ate))
@@ -308,6 +381,7 @@ class RegrasAdmin {
   }
 
   void reabrirLavanderia() {
+    _conferirSuspensao();
     final agora = e.agora;
     for (var i = 0; i < e.fechamentos.length; i++) {
       final f = e.fechamentos[i];

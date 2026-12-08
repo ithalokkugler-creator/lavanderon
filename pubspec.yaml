@@ -52,6 +52,7 @@ dependencies:
     sdk: flutter
   archive: ^4.7.1
   crypto: ^3.0.8
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

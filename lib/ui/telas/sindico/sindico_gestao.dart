@@ -488,7 +488,7 @@ class _UsoMaquinas extends StatelessWidget {
 // ───────────────────────── Configurações ─────────────────────────
 
 /// Uma regra editável: rótulo, explicação, valor e o que fazer ao tocar.
-typedef _Item = (String rotulo, String? ajuda, String valor, Future<void> Function() editar);
+typedef _Item = (String rotulo, String? ajuda, String valor, Future<void> Function() editar, {String? trava, bool travada});
 
 class ConfigSindicoTela extends ConsumerWidget {
   const ConfigSindicoTela({super.key});
@@ -498,26 +498,58 @@ class ConfigSindicoTela extends ConsumerWidget {
     final c = ref.watch(configProvider).value;
     if (c == null) return const PaginaSindico(titulo: 'Configurações', filhos: []);
     final repo = ref.read(lavanderonRepositoryProvider);
+    final travas = ref.watch(condominioProvider).value?.travas ?? const TravasRegras();
+    // Dono/suporte em modo suporte: passa por cima das faixas (fica registrado).
+    final plataforma = ref.watch(sessaoProvider).membro?.plataforma ?? false;
 
     Future<void> salvar(ConfigRegras nova) async {
       try {
-        await repo.atualizarConfig(nova);
+        if (plataforma) {
+          await repo.atualizarConfigPlataforma(nova);
+          await ref.read(plataformaRepositoryProvider)?.registrar('suporte.regras', 'Mudou regras em modo suporte', condoId: ref.read(condoAbertoProvider));
+        } else {
+          await repo.atualizarConfig(nova);
+        }
         if (context.mounted) mostrarSucesso(context, 'Salvo. A regra já vale para todos.');
       } catch (e) {
         if (context.mounted) mostrarErro(context, e);
       }
     }
 
-    // Número com − / +.
-    _Item numero(String rotulo, String? ajuda, int valor, String Function(int) fmt, int min, int max, ConfigRegras Function(int) aplicar, {int passo = 1}) => (
-          rotulo,
-          ajuda,
-          fmt(valor),
-          () async {
-            final v = await _pedirNumero(context, titulo: rotulo, ajuda: ajuda, inicial: valor, min: min, max: max, passo: passo, fmt: fmt);
-            if (v != null && v != valor) await salvar(aplicar(v));
-          },
-        );
+    // Número com − / +, dentro da faixa que a CicloCerto liberou.
+    _Item numero(String chave, String rotulo, String? ajuda, int valor, String Function(int) fmt, int min, int max, ConfigRegras Function(int) aplicar, {int passo = 1}) {
+      final f = travas.de(chave);
+      final travada = !plataforma && (f?.travada ?? false);
+      if (!plataforma && f != null && !f.travada) {
+        min = f.min.clamp(min, max);
+        max = f.max.clamp(min, max);
+      }
+      return (
+        rotulo,
+        ajuda,
+        fmt(valor),
+        () async {
+          if (travada) {
+            await showDialog<void>(
+              context: context,
+              builder: (d) => AlertDialog(
+                icon: const Icon(Icons.lock_rounded),
+                title: Text(rotulo),
+                content: const Text('Esta regra é definida pela CicloCerto para todos os condomínios. Se precisar mudar, fale com o suporte.'),
+                actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('Entendi'))],
+              ),
+            );
+            return;
+          }
+          final v = await _pedirNumero(context, titulo: rotulo, ajuda: ajuda, inicial: valor, min: min, max: max, passo: passo, fmt: fmt);
+          if (v != null && v != valor) await salvar(aplicar(v));
+        },
+        trava: travada
+            ? 'Definida pela CicloCerto'
+            : (!plataforma && f != null ? 'Pode ficar entre ${fmt(min)} e ${fmt(max)}' : null),
+        travada: travada,
+      );
+    }
     String vezes(int n) => n == 1 ? '1 vez' : '$n vezes';
     String min(int n) => Fmt.minutos(n);
     String antes(int n) => n == 0 ? 'só no horário' : '${Fmt.minutos(n)} antes';
@@ -545,6 +577,8 @@ class ConfigSindicoTela extends ConsumerWidget {
             final nova = await _editarCiclos(context, t, c.programas[t] ?? const [], c.duracaoMaxMin);
             if (nova != null) await salvar(c.copyWith(programas: {...c.programas, t: nova}));
           },
+          trava: null,
+          travada: false,
         );
 
     return PaginaSindico(
@@ -553,29 +587,29 @@ class ConfigSindicoTela extends ConsumerWidget {
       filhos: [
         LinhaResponsiva(minLargura: 380, filhos: [
           _Grupo('Limites por apartamento', Icons.apartment_rounded, [
-            numero('Lavagens por semana', 'De segunda a domingo.', c.lavagensSemana, vezes, 1, 50, (v) => c.copyWith(lavagensSemana: v)),
-            numero('Secagens por semana', 'De segunda a domingo.', c.secagensSemana, vezes, 1, 50, (v) => c.copyWith(secagensSemana: v)),
-            numero('Lavagens por dia', null, c.lavagensDia, vezes, 1, 20, (v) => c.copyWith(lavagensDia: v)),
-            numero('Secagens por dia', null, c.secagensDia, vezes, 1, 20, (v) => c.copyWith(secagensDia: v)),
-            numero('Reservas futuras ao mesmo tempo', null, c.futurasMax, (n) => '$n', 1, 30, (v) => c.copyWith(futurasMax: v)),
+            numero('lavagensSemana', 'Lavagens por semana', 'De segunda a domingo.', c.lavagensSemana, vezes, 1, 50, (v) => c.copyWith(lavagensSemana: v)),
+            numero('secagensSemana', 'Secagens por semana', 'De segunda a domingo.', c.secagensSemana, vezes, 1, 50, (v) => c.copyWith(secagensSemana: v)),
+            numero('lavagensDia', 'Lavagens por dia', null, c.lavagensDia, vezes, 1, 20, (v) => c.copyWith(lavagensDia: v)),
+            numero('secagensDia', 'Secagens por dia', null, c.secagensDia, vezes, 1, 20, (v) => c.copyWith(secagensDia: v)),
+            numero('futurasMax', 'Reservas futuras ao mesmo tempo', null, c.futurasMax, (n) => '$n', 1, 30, (v) => c.copyWith(futurasMax: v)),
           ]),
           _Grupo('Tempo de cada reserva', Icons.hourglass_bottom_rounded, [
-            numero('Tempo máximo por reserva', 'O ciclo mais longo que alguém pode reservar de uma vez. Uma reserva ocupa quantos horários o ciclo precisar.', c.duracaoMaxMin, min, 30, 360, (v) => c.copyWith(duracaoMaxMin: v), passo: 15),
-            numero('Duração de cada horário', 'Tamanho dos horários da grade (60 min = 1 horário por hora).', c.slotMin, min, 30, 120, (v) => c.copyWith(slotMin: v), passo: 30),
-            numero('Antecedência máxima', 'Até quantos dias antes dá para reservar.', c.antecedenciaDias, (n) => n == 1 ? '1 dia' : '$n dias', 1, 30, (v) => c.copyWith(antecedenciaDias: v)),
+            numero('duracaoMaxMin', 'Tempo máximo por reserva', 'O ciclo mais longo que alguém pode reservar de uma vez. Uma reserva ocupa quantos horários o ciclo precisar.', c.duracaoMaxMin, min, 30, 360, (v) => c.copyWith(duracaoMaxMin: v), passo: 15),
+            numero('slotMin', 'Duração de cada horário', 'Tamanho dos horários da grade (60 min = 1 horário por hora).', c.slotMin, min, 30, 120, (v) => c.copyWith(slotMin: v), passo: 30),
+            numero('antecedenciaDias', 'Antecedência máxima', 'Até quantos dias antes dá para reservar.', c.antecedenciaDias, (n) => n == 1 ? '1 dia' : '$n dias', 1, 30, (v) => c.copyWith(antecedenciaDias: v)),
           ]),
           _Grupo('Confirmação de uso', Icons.task_alt_rounded, [
-            numero('Tolerância para confirmar', 'Depois do início do horário. Sem confirmação nesse tempo, a reserva é perdida e a máquina liberada.', c.toleranciaMin, min, 5, 60, (v) => c.copyWith(toleranciaMin: v), passo: 5),
-            numero('Pode confirmar a partir de', 'Quanto antes do horário o morador já pode confirmar.', c.checkinAntesMin, antes, 0, 60, (v) => c.copyWith(checkinAntesMin: v), passo: 5),
-            numero('Aviso antes de ficar pronta', null, c.avisoAntesMin, min, 0, 30, (v) => c.copyWith(avisoAntesMin: v)),
+            numero('toleranciaMin', 'Tolerância para confirmar', 'Depois do início do horário. Sem confirmação nesse tempo, a reserva é perdida e a máquina liberada.', c.toleranciaMin, min, 5, 60, (v) => c.copyWith(toleranciaMin: v), passo: 5),
+            numero('checkinAntesMin', 'Pode confirmar a partir de', 'Quanto antes do horário o morador já pode confirmar.', c.checkinAntesMin, antes, 0, 60, (v) => c.copyWith(checkinAntesMin: v), passo: 5),
+            numero('avisoAntesMin', 'Aviso antes de ficar pronta', null, c.avisoAntesMin, min, 0, 30, (v) => c.copyWith(avisoAntesMin: v)),
           ]),
           _Grupo('Ciclos', Icons.timer_rounded, [ciclos(TipoMaquina.lavadora), ciclos(TipoMaquina.secadora)]),
           _Grupo('Roupas', Icons.inventory_2_rounded, [
-            numero('Prazo para retirar a roupa', 'Depois desse prazo, outro morador pode retirar a roupa pronta e deixar no balcão.', c.prazoRetiradaMin, min, 0, 120, (v) => c.copyWith(prazoRetiradaMin: v), passo: 5),
+            numero('prazoRetiradaMin', 'Prazo para retirar a roupa', 'Depois desse prazo, outro morador pode retirar a roupa pronta e deixar no balcão.', c.prazoRetiradaMin, min, 0, 120, (v) => c.copyWith(prazoRetiradaMin: v), passo: 5),
           ]),
           _Grupo('Problemas relatados à noite', Icons.nightlight_round, [
-            ('A partir de', 'Problema relatado a partir desse horário deixa a máquina bloqueada até a manhã seguinte.', c.bloqueioNoturnoDe, () => hora(true)),
-            ('Bloqueada até', null, c.bloqueioNoturnoAte, () => hora(false)),
+            ('A partir de', 'Problema relatado a partir desse horário deixa a máquina bloqueada até a manhã seguinte.', c.bloqueioNoturnoDe, () => hora(true), trava: null, travada: false),
+            ('Bloqueada até', null, c.bloqueioNoturnoAte, () => hora(false), trava: null, travada: false),
           ]),
         ]),
         const SizedBox(height: 16),
@@ -608,7 +642,7 @@ class _Grupo extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [Icon(icone, color: Cores.marca), const SizedBox(width: 10), Expanded(child: Text(titulo, style: Theme.of(context).textTheme.titleMedium))]),
           const SizedBox(height: 6),
-          for (final (rotulo, ajuda, valor, editar) in itens)
+          for (final (rotulo, ajuda, valor, editar, trava: trava, travada: travada) in itens)
             InkWell(
               borderRadius: BorderRadius.circular(12),
               onTap: editar,
@@ -620,14 +654,23 @@ class _Grupo extends StatelessWidget {
                       Text(rotulo, style: const TextStyle(fontWeight: FontWeight.w700)),
                       Text(valor, style: const TextStyle(fontWeight: FontWeight.w900, color: Cores.marca)),
                       if (ajuda != null) Text(ajuda, style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
+                      if (trava != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(travada ? Icons.lock_rounded : Icons.straighten_rounded, size: 14, color: Cores.textoFraco),
+                            const SizedBox(width: 4),
+                            Flexible(child: Text(trava, style: const TextStyle(color: Cores.textoFraco, fontSize: 12, fontWeight: FontWeight.w700))),
+                          ]),
+                        ),
                     ]),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: editar,
                     style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
-                    icon: const Icon(Icons.edit_rounded, size: 18),
-                    label: const Text('Mudar'),
+                    icon: Icon(travada ? Icons.lock_rounded : Icons.edit_rounded, size: 18),
+                    label: Text(travada ? 'Travada' : 'Mudar'),
                   ),
                 ]),
               ),

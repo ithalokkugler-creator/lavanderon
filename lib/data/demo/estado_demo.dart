@@ -53,6 +53,9 @@ class EstadoDemo {
   TravasRegras travas = const TravasRegras();
   Map<String, bool> recursos = Map.of(Recursos.padrao);
 
+  /// Regras (chaves de `camposRegras`) que o síndico mudou.
+  final Set<String> personalizadas = {};
+
   /// `false` enquanto a fila da nuvem não recebeu a ação `inicializar`.
   bool inicializado = true;
 
@@ -132,6 +135,7 @@ class EstadoDemo {
     fusoMinutos = -180;
     travas = const TravasRegras();
     recursos = Map.of(Recursos.padrao);
+    personalizadas.clear();
     inicializado = true;
     exemplo = null;
     aguardando.clear();
@@ -237,7 +241,11 @@ class EstadoDemo {
         temBlocos: temBlocos,
         recursos: Map.unmodifiable(recursos),
         travas: travas,
+        personalizadas: Set.unmodifiable(personalizadas),
         demonstracao: exemplo != null,
+        suspensao: fechamentos
+            .firstWhereOrNull((f) => f.ativo && f.plataforma)
+            ?.motivo,
       );
 
   bool aptoAtivo(String id) =>

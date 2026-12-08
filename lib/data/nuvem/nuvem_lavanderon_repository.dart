@@ -11,6 +11,7 @@ import '../../domain/app_erro.dart';
 import '../../domain/lavanderon_repository.dart';
 import '../../domain/models/models.dart';
 import '../demo/demo_lavanderon_repository.dart';
+import '../demo/estado_demo.dart';
 import '../demo/foto_estado.dart';
 import '../demo/relogio_demo.dart';
 import '../demo/seed_definicao.dart';
@@ -204,6 +205,9 @@ class NuvemLavanderonRepository implements LavanderonRepository {
 
   InfoCondominio get info => _m.estado.info;
 
+  /// Estado local do condomínio (resumos e tarefas da Área da Plataforma).
+  EstadoDemo get estado => _m.estado;
+
   // ------------------------------------------------- Estado inicial (0.8)
 
   /// Tenta o cache do aparelho e depois a última foto. Sem nenhum dos
@@ -337,10 +341,13 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     final pronto = Completer<void>();
     _m.silenciarAvisos = true;
     _m.pausarNotificacoes = true;
+    // Com as metadatas: se a fila já está no cache deste aparelho (ele
+    // mesmo acabou de gravá-la), o servidor só confirma o que já veio, e
+    // sem este aviso a abertura ficaria esperando para sempre.
     _subAcoes = _acoesRef
         .where('seq', isGreaterThan: _aplicadas)
         .orderBy('seq')
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .listen((snap) {
       for (final ch in snap.docChanges) {
         if (ch.type == DocumentChangeType.removed) continue;
@@ -601,6 +608,13 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       'reabrirLavanderia' => m.reabrirLavanderia(),
       'cancelarReservaAdmin' =>
         m.cancelarReservaAdmin(d['reservaId'], d['motivo']),
+      'plataforma.config' => m.atualizarConfigPlataforma(
+          ConfigRegras.fromMap(Map<String, dynamic>.from(d['config'] as Map))),
+      'plataforma.dados' => m.atualizarDadosPlataforma(d['nome'], d['nomeCurto']),
+      'plataforma.travas' =>
+        m.atualizarTravas(TravasRegras.fromMap(d['travas'])),
+      'plataforma.suspender' => m.suspender(d['mensagem']),
+      'plataforma.reativar' => m.reativar(),
       _ => Future.error(const AppErro('ACAO_DESCONHECIDA',
           'Esta versão do app está desatualizada. Recarregue a página.')),
     };
@@ -1075,6 +1089,25 @@ class NuvemLavanderonRepository implements LavanderonRepository {
 
   @override
   Future<void> reabrirLavanderia() => _enviar('reabrirLavanderia', {});
+
+  @override
+  Future<void> atualizarConfigPlataforma(ConfigRegras config) =>
+      _enviar('plataforma.config', {'config': config.toMap()});
+
+  @override
+  Future<void> atualizarDadosPlataforma(String nome, String nomeCurto) =>
+      _enviar('plataforma.dados', {'nome': nome, 'nomeCurto': nomeCurto});
+
+  @override
+  Future<void> atualizarTravas(TravasRegras travas) =>
+      _enviar('plataforma.travas', {'travas': travas.toMap()});
+
+  @override
+  Future<int> suspender(String mensagem) =>
+      _enviar('plataforma.suspender', {'mensagem': mensagem});
+
+  @override
+  Future<void> reativar() => _enviar('plataforma.reativar', {});
 
   @override
   Future<void> cancelarReservaAdmin(String reservaId, String motivo) =>

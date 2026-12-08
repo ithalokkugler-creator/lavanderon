@@ -705,6 +705,25 @@ class DemoLavanderonRepository implements LavanderonRepository {
   Future<void> reabrirLavanderia() => _acao(_admin.reabrirLavanderia);
 
   @override
+  Future<void> atualizarConfigPlataforma(ConfigRegras config) =>
+      _acao(() => _admin.atualizarConfig(config, plataforma: true));
+
+  @override
+  Future<void> atualizarDadosPlataforma(String nome, String nomeCurto) =>
+      _acao(() => _admin.atualizarDados(nome, nomeCurto));
+
+  @override
+  Future<void> atualizarTravas(TravasRegras travas) =>
+      _acao(() => _admin.atualizarTravas(travas));
+
+  @override
+  Future<int> suspender(String mensagem) =>
+      _acao(() => _admin.suspender(mensagem));
+
+  @override
+  Future<void> reativar() => _acao(_admin.reativar);
+
+  @override
   Future<void> cancelarReservaAdmin(String reservaId, String motivo) =>
       _acao(() => _admin.cancelarReservaAdmin(reservaId, motivo));
 

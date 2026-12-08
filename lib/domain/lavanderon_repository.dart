@@ -236,6 +236,26 @@ abstract class LavanderonRepository {
   /// Quantas reservas seriam canceladas por um fechamento até [ate].
   Future<int> impactoFechamento(DateTime? ate);
 
+  // ------------------------------------------------- Plataforma (CicloCerto)
+  // Só o dono/suporte da plataforma (as regras do Firestore conferem).
+
+  /// Troca regras passando por cima das travas (só os limites técnicos
+  /// valem). As regras mudadas voltam a seguir o padrão da plataforma.
+  Future<void> atualizarConfigPlataforma(ConfigRegras config);
+
+  /// Troca o nome do condomínio.
+  Future<void> atualizarDadosPlataforma(String nome, String nomeCurto);
+
+  /// Troca as faixas que o síndico pode usar em cada regra.
+  Future<void> atualizarTravas(TravasRegras travas);
+
+  /// Suspende o condomínio: a lavanderia fecha com [mensagem] e o síndico
+  /// não reabre. Devolve quantas reservas foram canceladas.
+  Future<int> suspender(String mensagem);
+
+  /// Tira a suspensão.
+  Future<void> reativar();
+
   // -------------------------------------------------------------------- Demo
 
   /// Avança o relógio simulado, rodando a rotina de cada minuto atravessado.

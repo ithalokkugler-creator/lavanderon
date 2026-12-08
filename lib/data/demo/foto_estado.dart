@@ -15,7 +15,7 @@ const versaoFoto = 1;
 /// Versão das regras do motor. Suba quando uma mudança no código fizer as
 /// mesmas ações darem resultados diferentes: fotos e caches de outra versão
 /// são descartados (seção 7.4).
-const versaoRegras = 1;
+const versaoRegras = 2;
 
 /// Estado completo do condomínio em tipos simples (JSON), na ordem em que
 /// está na memória. Fica de fora só o que é de cada aparelho (quem está
@@ -29,6 +29,7 @@ Mapa estadoParaMapa(EstadoDemo e) => {
       'nomeCurto': e.nomeCurto,
       'fuso': e.fusoMinutos,
       'travas': e.travas.toMap(),
+      'personalizadas': e.personalizadas.toList(),
       'recursos': e.recursos,
       'config': e.config.toMap(),
       'ultimoTick': dtMs(e.ultimoTick),
@@ -79,6 +80,9 @@ void estadoDeMapa(EstadoDemo e, Map m) {
   e.nomeCurto = m['nomeCurto'] as String? ?? '';
   e.fusoMinutos = (m['fuso'] as num?)?.toInt() ?? -180;
   e.travas = TravasRegras.fromMap(m['travas']);
+  e.personalizadas.addAll([
+    for (final x in (m['personalizadas'] as List? ?? const [])) x as String,
+  ]);
   e.recursos = {
     for (final en in (m['recursos'] as Map? ?? const {}).entries)
       en.key as String: en.value as bool,

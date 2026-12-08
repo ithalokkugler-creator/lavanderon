@@ -381,6 +381,7 @@ Mapa fechamentoParaMapa(Fechamento f) => _sem({
       'ini': dtMs(f.inicio),
       'fim': dtMs(f.fim),
       if (!f.ativo) 'ativo': false,
+      if (f.plataforma) 'plataforma': true,
     });
 
 Fechamento fechamentoDeMapa(Mapa m) => Fechamento(
@@ -389,6 +390,7 @@ Fechamento fechamentoDeMapa(Mapa m) => Fechamento(
       inicio: dtLerObrig(m['ini']),
       fim: dtLer(m['fim']),
       ativo: m['ativo'] as bool? ?? true,
+      plataforma: m['plataforma'] as bool? ?? false,
     );
 
 Mapa configParaMapa(ConfigRegras c) => c.toMap();

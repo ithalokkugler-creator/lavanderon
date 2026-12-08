@@ -9,10 +9,15 @@ class Fechamento {
     required this.inicio,
     this.fim,
     this.ativo = true,
+    this.plataforma = false,
   });
 
   final String id;
   final String motivo;
+
+  /// Suspensão pela plataforma (ex.: condomínio sem pagamento). O síndico
+  /// não reabre; só a CicloCerto reativa.
+  final bool plataforma;
   final DateTime inicio;
 
   /// `null` = fechada até o síndico reabrir.
@@ -29,6 +34,7 @@ class Fechamento {
         inicio: inicio,
         fim: escolher<DateTime>(fim, this.fim),
         ativo: ativo ?? this.ativo,
+        plataforma: plataforma,
       );
 }
 
@@ -235,3 +241,71 @@ class SlotGrade {
   final bool fechado;
   final List<SlotMaquina> maquinas;
 }
+
+/// Uma regra numérica da lavanderia, com o limite técnico do código (o
+/// que nem a plataforma passa). As travas de cada condomínio (faixa que o
+/// síndico pode usar) ficam em `TravasRegras`, pela mesma [chave].
+class CampoRegra {
+  const CampoRegra(
+    this.chave,
+    this.rotulo,
+    this.min,
+    this.max, {
+    this.passo = 1,
+    this.unidade = Unidade.vezes,
+  });
+
+  /// Nome do campo em `ConfigRegras.toMap()` ("toleranciaMin").
+  final String chave;
+  final String rotulo;
+  final int min;
+  final int max;
+  final int passo;
+  final Unidade unidade;
+
+  int ler(ConfigRegras c) => (c.toMap()[chave] as num).toInt();
+
+  ConfigRegras escrever(ConfigRegras c, int valor) =>
+      ConfigRegras.fromMap({...c.toMap(), chave: valor});
+
+  /// "15 min", "7 dias", "2 vezes".
+  String formatar(int v) => switch (unidade) {
+        Unidade.minutos => '$v min',
+        Unidade.dias => v == 1 ? '1 dia' : '$v dias',
+        Unidade.vezes => v == 1 ? '1 vez' : '$v vezes',
+        Unidade.numero => '$v',
+      };
+
+  static CampoRegra? porChave(String chave) {
+    for (final c in camposRegras) {
+      if (c.chave == chave) return c;
+    }
+    return null;
+  }
+}
+
+enum Unidade { minutos, dias, vezes, numero }
+
+/// Todas as regras numéricas, na ordem da tela de configurações.
+const camposRegras = [
+  CampoRegra('lavagensSemana', 'Lavagens por semana', 1, 100),
+  CampoRegra('secagensSemana', 'Secagens por semana', 1, 100),
+  CampoRegra('lavagensDia', 'Lavagens por dia', 1, 20),
+  CampoRegra('secagensDia', 'Secagens por dia', 1, 20),
+  CampoRegra('futurasMax', 'Reservas futuras ao mesmo tempo', 1, 50,
+      unidade: Unidade.numero),
+  CampoRegra('duracaoMaxMin', 'Tempo máximo por reserva', 30, 360,
+      passo: 15, unidade: Unidade.minutos),
+  CampoRegra('slotMin', 'Duração de cada horário', 15, 120,
+      passo: 15, unidade: Unidade.minutos),
+  CampoRegra('antecedenciaDias', 'Antecedência máxima', 1, 30,
+      unidade: Unidade.dias),
+  CampoRegra('toleranciaMin', 'Tolerância para confirmar', 5, 60,
+      passo: 5, unidade: Unidade.minutos),
+  CampoRegra('checkinAntesMin', 'Pode confirmar a partir de', 0, 60,
+      passo: 5, unidade: Unidade.minutos),
+  CampoRegra('avisoAntesMin', 'Aviso antes de ficar pronta', 0, 30,
+      unidade: Unidade.minutos),
+  CampoRegra('prazoRetiradaMin', 'Prazo para retirar a roupa', 0, 120,
+      passo: 5, unidade: Unidade.minutos),
+];

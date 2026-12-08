@@ -55,6 +55,7 @@ void popularSeedVision(EstadoDemo e) {
       dataComo(hoje, hoje.year, hoje.month, hoje.day + dia, h, m);
 
   e.config = const ConfigRegras();
+  e.travas = TravasRegras.padrao;
   e.exemplo = 'vision';
 
   // ------------------------------------------------------ Apartamentos

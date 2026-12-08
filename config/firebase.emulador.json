@@ -1,0 +1,9 @@
+{
+  "AMBIENTE": "nuvem",
+  "EMULADOR": "true",
+  "FIREBASE_PROJECT_ID": "demo-ciclocerto",
+  "FIREBASE_APP_ID": "1:000000000000:web:0000000000000000",
+  "FIREBASE_API_KEY": "emulador",
+  "FIREBASE_AUTH_DOMAIN": "localhost",
+  "FIREBASE_MESSAGING_SENDER_ID": "000000000000"
+}

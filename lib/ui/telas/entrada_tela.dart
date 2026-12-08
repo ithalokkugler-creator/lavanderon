@@ -57,6 +57,13 @@ class _EntradaTelaState extends ConsumerState<EntradaTela> {
         ref.read(sessaoProvider.notifier).entrarSindico('Roberto (síndico)');
         context.go('/sindico/painel');
       },
+      onPlataforma: ref.watch(plataformaRepositoryProvider) == null
+          ? null
+          : () {
+              ref.read(sessaoProvider.notifier).entrarSindico('Você',
+                  membro: const MembroEquipe(uid: 'dono-demo', nome: 'Você', papel: 'dono', permissoes: Permissoes.todas, plataforma: true));
+              context.go('/plataforma/painel');
+            },
       onTablet: () {
         ref.read(sessaoProvider.notifier).modoTablet();
         context.go('/tablet');
@@ -165,6 +172,7 @@ class _Formulario extends StatelessWidget {
     required this.onEntrarMorador,
     required this.onDemo,
     required this.onSindico,
+    this.onPlataforma,
     required this.onTablet,
   });
   final InfoCondominio? info;
@@ -178,6 +186,9 @@ class _Formulario extends StatelessWidget {
   final Future<void> Function() onEntrarMorador;
   final void Function(String, String) onDemo;
   final VoidCallback onSindico, onTablet;
+
+  /// Entrar como dono da CicloCerto (demonstração).
+  final VoidCallback? onPlataforma;
 
   @override
   Widget build(BuildContext context) {
@@ -277,6 +288,10 @@ class _Formulario extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         FilledButton.icon(onPressed: onSindico, icon: const Icon(Icons.login_rounded), label: const Text('Entrar como síndico (demonstração)')),
+        if (onPlataforma != null) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(onPressed: onPlataforma, icon: const Icon(Icons.verified_user_rounded), label: const Text('Entrar como CicloCerto (plataforma)')),
+        ],
       ];
 
   List<Widget> _tablet(BuildContext context) => [

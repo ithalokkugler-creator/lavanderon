@@ -30,6 +30,7 @@ const _itens = [
   _ItemS('/sindico/comunicados', 'Comunicados', Icons.campaign_rounded),
   _ItemS('/sindico/estatisticas', 'Estatísticas', Icons.insights_rounded),
   _ItemS('/sindico/config', 'Configurações', Icons.tune_rounded),
+  _ItemS('/sindico/equipe', 'Equipe', Icons.groups_rounded),
 ];
 
 class ShellSindico extends ConsumerWidget {
@@ -43,6 +44,10 @@ class ShellSindico extends ConsumerWidget {
     final abertas = (ref.watch(ocorrenciasProvider).value ?? const <Ocorrencia>[]).where((o) => o.status == StatusOcorrencia.aberta).length;
     final sessao = ref.watch(sessaoProvider);
     final nome = sessao.adminNome ?? 'Síndico';
+    final temPlataforma = ref.watch(plataformaRepositoryProvider) != null;
+    // Dono/suporte abrindo a área do síndico pela plataforma.
+    final suporte = temPlataforma && (sessao.membro?.plataforma ?? false);
+    final conteudo = suporte ? Column(children: [_FaixaSuporte(), Expanded(child: child)]) : child;
 
     // Em telas baixas (celular deitado, teclado aberto) o menu rola em vez de estourar.
     Widget menu({bool fecharAoTocar = false}) => LayoutBuilder(
@@ -57,13 +62,13 @@ class ShellSindico extends ConsumerWidget {
       return Scaffold(
         body: Row(children: [
           Container(width: 256, decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: Cores.borda))), child: SafeArea(child: menu())),
-          Expanded(child: child),
+          Expanded(child: conteudo),
         ]),
       );
     }
     return Scaffold(
       drawer: Drawer(backgroundColor: Colors.white, child: SafeArea(child: menu(fecharAoTocar: true))),
-      body: child,
+      body: conteudo,
     );
   }
 
@@ -74,7 +79,9 @@ class ShellSindico extends ConsumerWidget {
             padding: EdgeInsets.fromLTRB(22, 0, 22, 18),
             child: Text('ÁREA DO SÍNDICO', style: TextStyle(fontSize: 11.5, letterSpacing: 1.3, fontWeight: FontWeight.w900, color: Cores.textoFraco)),
           ),
-          for (final i in _itens.where((i) => permissaoDaRota(i.rota) == null || sessao.pode(permissaoDaRota(i.rota)!)))
+          for (final i in _itens.where((i) =>
+              (permissaoDaRota(i.rota) == null || sessao.pode(permissaoDaRota(i.rota)!)) &&
+              (i.rota != '/sindico/equipe' || ref.watch(plataformaRepositoryProvider) != null)))
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
               child: Material(
@@ -120,6 +127,42 @@ class ShellSindico extends ConsumerWidget {
             ),
           ),
         ]);
+}
+
+/// Faixa do modo suporte: a plataforma está dentro da área do síndico.
+class _FaixaSuporte extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(condominioProvider).value;
+    final condo = ref.watch(condoAbertoProvider);
+    return Material(
+      color: Cores.semRegistro,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+          child: Row(children: [
+            const Icon(Icons.support_agent_rounded, color: Colors.white, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Modo suporte · ${info?.nome ?? ''} · tudo fica registrado',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+              ),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: () => context.go('/plataforma/condominio/$condo'),
+              icon: const Icon(Icons.arrow_back_rounded, size: 18),
+              label: const Text('Voltar à plataforma'),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 /// Página padrão da área do síndico.
@@ -312,18 +355,24 @@ class InterruptorLavanderia extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final aberta = fechamento == null;
-    final cor = aberta ? Cores.livre : Cores.indisponivel;
+    final suspensa = fechamento?.plataforma ?? false;
+    final cor = aberta ? Cores.livre : (suspensa ? Cores.problema : Cores.indisponivel);
     final textos = Row(children: [
       Icon(aberta ? Icons.lock_open_rounded : Icons.lock_rounded, color: cor, size: 32),
       const SizedBox(width: 14),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(aberta ? 'Lavanderia aberta · 24 h' : 'Lavanderia fechada', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: cor)),
+          Text(aberta ? 'Lavanderia aberta · 24 h' : (suspensa ? 'Suspensa pela CicloCerto' : 'Lavanderia fechada'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: cor)),
           Text(aberta ? 'Feche para manutenção, limpeza ou emergência. Os moradores afetados são avisados.' : fechamento!.motivo, style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (suspensa) const Text('Para reabrir, fale com o suporte da CicloCerto.', style: TextStyle(color: Cores.textoSuave)),
         ]),
       ),
     ]);
-    final botao = aberta
+    // Sem a permissão (zelador, conselho), só vê a situação.
+    final podeMudar = ref.watch(sessaoProvider).pode(Permissoes.lavanderiaAbrirFechar);
+    final botao = suspensa || !podeMudar
+        ? const SizedBox.shrink()
+        : aberta
         ? FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Cores.indisponivel), onPressed: () => _fechar(context, ref), icon: const Icon(Icons.lock_rounded), label: const Text('Fechar a lavanderia'))
         : BotaoAcao(rotulo: 'Reabrir', icone: Icons.lock_open_rounded, expandir: false, cor: Cores.livre, sucesso: 'Lavanderia reaberta.', onPressed: () => ref.read(lavanderonRepositoryProvider).reabrirLavanderia());
     return CartaoBase(

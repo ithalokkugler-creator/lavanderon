@@ -121,6 +121,41 @@ abstract final class Permissoes {
       };
 }
 
+/// Confere se [por] pode dar [permissoes] a alguém da equipe (seção 4.4):
+/// precisa de `equipe.gerenciar` e não concede o que ele mesmo não tem. A
+/// plataforma pode tudo. Devolve a mensagem do problema ou `null`.
+String? problemaNaConcessao(MembroEquipe por, Set<String> permissoes) {
+  if (por.plataforma) return null;
+  if (!por.pode(Permissoes.equipeGerenciar)) {
+    return 'Você não tem permissão para cuidar da equipe.';
+  }
+  final faltam = permissoes.difference(por.permissoes);
+  if (faltam.isNotEmpty) {
+    return 'Você não pode dar permissões que não tem: ${faltam.map(rotuloPermissao).join(', ')}.';
+  }
+  return null;
+}
+
+/// Nome de cada permissão para as telas.
+String rotuloPermissao(String p) => switch (p) {
+      Permissoes.agendaVer => 'Ver a agenda',
+      Permissoes.reservasGerenciar => 'Cancelar reservas',
+      Permissoes.maquinasOperar => 'Bloquear e liberar máquinas',
+      Permissoes.ocorrenciasResolver => 'Resolver ocorrências',
+      Permissoes.condutaAvisar => 'Avisar sobre conduta',
+      Permissoes.apartamentosSuspender => 'Suspender apartamentos',
+      Permissoes.moradoresGerenciar => 'Cadastrar moradores',
+      Permissoes.comunicadosPublicar => 'Publicar comunicados',
+      Permissoes.lavanderiaAbrirFechar => 'Abrir e fechar a lavanderia',
+      Permissoes.regrasEditar => 'Mudar as regras',
+      Permissoes.estatisticasVer => 'Ver estatísticas',
+      Permissoes.equipeGerenciar => 'Cuidar da equipe',
+      Permissoes.tabletsGerenciar => 'Cuidar dos tablets',
+      Permissoes.dadosExportar => 'Exportar dados',
+      Permissoes.estruturaEditar => 'Mudar apartamentos e máquinas',
+      _ => p,
+    };
+
 /// Pessoa da equipe logada (síndico, subsíndico, zelador, conselho) ou
 /// alguém da plataforma (dono, suporte).
 class MembroEquipe {

@@ -1,4 +1,4 @@
-// Confere as regras do Firestore da plataforma multicondomínio (Fase 0.9).
+// Confere as regras do Firestore da plataforma multicondomínio (Fases 0.9 e 1).
 // Roda SOMENTE no emulador (projeto demo-ciclocerto, sem nada real):
 //
 //   npx -y firebase-tools@latest emulators:exec --only firestore \
@@ -17,13 +17,16 @@ const raiz = `projects/${projeto}/databases/(default)/documents`;
 
 // ---------------------------------------------------------------- Auxiliares
 
-function token(uid, provedor = 'anonymous') {
+// quem: 'uid' (anônimo) ou { uid, email } (login com e-mail e senha).
+function token(quem) {
+  const { uid, email } = typeof quem === 'string' ? { uid: quem } : quem;
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const agora = Math.floor(Date.now() / 1000);
   return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({
     iss: `https://securetoken.google.com/${projeto}`,
     aud: projeto, sub: uid, user_id: uid, auth_time: agora, iat: agora, exp: agora + 3600,
-    firebase: { sign_in_provider: provedor, identities: {} },
+    ...(email ? { email, email_verified: false } : {}),
+    firebase: { sign_in_provider: email ? 'password' : 'anonymous', identities: {} },
   })}.`;
 }
 
@@ -33,6 +36,7 @@ function valor(v) {
   if (Number.isInteger(v)) return { integerValue: String(v) };
   if (typeof v === 'number') return { doubleValue: v };
   if (typeof v === 'string') return { stringValue: v };
+  if (v instanceof Date) return { timestampValue: v.toISOString() };
   if (Array.isArray(v)) return { arrayValue: { values: v.map(valor) } };
   return { mapValue: { fields: campos(v) } };
 }
@@ -62,18 +66,27 @@ const gravar = (quem, caminho, dados) =>
 function commit(quem, escritas) {
   return http('POST', `${base}:commit`, quem, { writes: escritas });
 }
-function criar(caminho, dados, { agoraEm } = {}) {
+const agoraEm = (campos) =>
+  campos.length ? { updateTransforms: campos.map((fieldPath) => ({ fieldPath, setToServerValue: 'REQUEST_TIME' })) } : {};
+const lista = (x) => (x ? (Array.isArray(x) ? x : [x]) : []);
+function criar(caminho, dados, { agoraEm: hora } = {}) {
   return {
     update: { name: `${raiz}/${caminho}`, fields: campos(dados) },
     currentDocument: { exists: false },
-    ...(agoraEm ? { updateTransforms: [{ fieldPath: agoraEm, setToServerValue: 'REQUEST_TIME' }] } : {}),
+    ...agoraEm(lista(hora)),
   };
 }
-function atualizar(caminho, dados) {
+// Grava o documento inteiro (como o set() do app), exista ou não.
+function definir(caminho, dados, { agoraEm: hora } = {}) {
+  return { update: { name: `${raiz}/${caminho}`, fields: campos(dados) }, ...agoraEm(lista(hora)) };
+}
+function atualizar(caminho, dados, { agoraEm: hora } = {}) {
+  const horas = lista(hora);
   return {
     update: { name: `${raiz}/${caminho}`, fields: campos(dados) },
-    updateMask: { fieldPaths: Object.keys(dados) },
+    updateMask: { fieldPaths: [...Object.keys(dados), ...horas] },
     currentDocument: { exists: true },
+    ...agoraEm(horas),
   };
 }
 
@@ -101,9 +114,12 @@ const nega = (d, p) => espera(d, p, false);
 
 // ------------------------------------------------------------------ Cenário
 
+// Pacotes iguais aos de lib/domain/models/permissoes.dart.
 const sindico = ['agenda.ver', 'reservas.gerenciar', 'maquinas.operar', 'ocorrencias.resolver',
   'conduta.avisar', 'apartamentos.suspender', 'moradores.gerenciar', 'comunicados.publicar',
-  'lavanderia.abrirFechar', 'regras.editar', 'estatisticas.ver'];
+  'lavanderia.abrirFechar', 'regras.editar', 'estatisticas.ver', 'equipe.gerenciar',
+  'tablets.gerenciar', 'dados.exportar'];
+const todas = [...sindico, 'estrutura.editar'];
 const zelador = ['agenda.ver', 'maquinas.operar', 'ocorrencias.resolver'];
 
 async function montar() {
@@ -119,6 +135,12 @@ async function montar() {
     criar('condominios/a/membros/sind', { ativo: true, papel: 'sindico', nome: 'Síndica', permissoes: sindico }),
     criar('condominios/a/membros/zel', { ativo: true, papel: 'zelador', nome: 'Zé', permissoes: zelador }),
     criar('condominios/a/membros/ex', { ativo: false, papel: 'sindico', nome: 'Ex', permissoes: sindico }),
+    criar('condominios/a/membros/chefe', { ativo: true, papel: 'sindico', nome: 'Chefe', permissoes: todas }),
+    criar('condominios/a/convites/cancelado-xxxxxxxxxxxxxxxx', { email: 'novo@ex.com', nome: 'Novo', papel: 'zelador',
+      permissoes: zelador, criadoEm: new Date(), criadoPor: 'Dono', criadoPorUid: 'dono', cancelado: true, condominio: 'A' }),
+    criar('condominios/a/convites/vencido-xxxxxxxxxxxxxxxxx', { email: 'novo@ex.com', nome: 'Novo', papel: 'zelador',
+      permissoes: zelador, criadoEm: new Date(Date.now() - 8 * 86400000), criadoPor: 'Dono', criadoPorUid: 'dono',
+      cancelado: false, condominio: 'A' }),
     criar('nuvem/b', { epoca: 'eb', ancora: 1, seq: 1, fusoMinutos: -180 }),
     acao('b', 'eb', 1, 'inicializar', 'dono'),
   ]);
@@ -185,18 +207,103 @@ async function main() {
   await permite('suporte de B lê B', ler('suporteB', 'nuvem/b'));
   await nega('síndica de A lê nuvem/b', ler('sind', 'nuvem/b'));
   await permite('síndica lê a chave de A (para divulgar)', ler('sind', 'condominios/a/privado/acesso'));
-  await nega('síndica troca a chave de A (Fase 0: só o dono)', gravar('sind', 'condominios/a/privado/acesso', { chave: 'nova' }));
+  await nega('síndica troca a chave de A (só a plataforma)', gravar('sind', 'condominios/a/privado/acesso', { chave: 'nova' }));
+  await permite('suporte de B troca a chave de B', gravar('suporteB', 'condominios/b/privado/acesso', { chave: 'chave-b2' }));
+  await nega('suporte de B troca a chave de A', gravar('suporteB', 'condominios/a/privado/acesso', { chave: 'nova' }));
 
-  console.log('\nEquipe e plataforma');
-  await nega('síndica se dá permissão nova', gravar('sind', 'condominios/a/membros/zel', { ativo: true, papel: 'sindico', nome: 'Zé', permissoes: sindico }));
-  await nega('zelador cria membro', gravar('zel', 'condominios/a/membros/novo', { ativo: true, papel: 'sindico', nome: 'X', permissoes: sindico }));
+  console.log('\nEquipe pelo síndico (equipe.gerenciar)');
+  const mudar = (quem, uid, dados) => commit(quem, [atualizar(`condominios/a/membros/${uid}`,
+    { ...dados, atualizadoPor: typeof quem === 'string' ? quem : quem.uid }, { agoraEm: 'atualizadoEm' })]);
+  await permite('síndica muda as permissões do zelador (dentro das dela)', mudar('sind', 'zel', { permissoes: [...zelador, 'reservas.gerenciar'] }));
+  await nega('síndica dá ao zelador o que ela não tem', mudar('sind', 'zel', { permissoes: [...zelador, 'estrutura.editar'] }));
+  await nega('síndica muda as próprias permissões', mudar('sind', 'sind', { permissoes: todas }));
+  await nega('síndica mexe em quem tem mais do que ela', mudar('sind', 'chefe', { ativo: false }));
+  await nega('síndica troca o nome de alguém', mudar('sind', 'zel', { nome: 'Outro' }));
+  await nega('zelador desliga a síndica', mudar('zel', 'sind', { ativo: false }));
+  await nega('síndica cadastra membro direto (sem convite)', gravar('sind', 'condominios/a/membros/novo', { ativo: true, papel: 'zelador', nome: 'X', permissoes: zelador }));
   await permite('dono cadastra membro', gravar('dono', 'condominios/a/membros/novo', { ativo: true, papel: 'conselho', nome: 'Conselho', permissoes: ['agenda.ver'] }));
   await permite('membro lê o próprio cadastro', ler('zel', 'condominios/a/membros/zel'));
+
+  console.log('\nConvites');
+  const T = 'convitezeladoraxxxxxxxx1';
+  const convite = (quem, token, extra = {}) => commit(quem, [criar(`condominios/a/convites/${token}`, {
+    email: 'nova@ex.com', nome: 'Nova', papel: 'zelador', permissoes: zelador,
+    criadoPor: 'Síndica', criadoPorUid: typeof quem === 'string' ? quem : quem.uid, cancelado: false,
+    condominio: 'Residencial A', ...extra }, { agoraEm: 'criadoEm' })]);
+  await nega('zelador convida', convite('zel', 'convitezeladorxxxxxxxxxx'));
+  await nega('síndica convida dando o que não tem', convite('sind', 'convitedemaisxxxxxxxxxxx', { permissoes: todas }));
+  await nega('convite com token curto', convite('sind', 'curto'));
+  await nega('convite com e-mail em maiúsculas', convite('sind', 'convitemaiusculasxxxxxxx', { email: 'Nova@ex.com' }));
+  await nega('convite assinado por outra pessoa', convite('sind', 'conviteoutroxxxxxxxxxxxx', { criadoPorUid: 'dono' }));
+  await permite('síndica convida a zeladora', convite('sind', T));
+  await nega('aparelho lista os convites', listar('cel1', 'condominios/a/convites'));
+  await permite('síndica lista os convites', listar('sind', 'condominios/a/convites'));
+  await permite('quem tem o link lê o convite (anônimo)', ler('anon1', `condominios/a/convites/${T}`));
+  await nega('sem login lê o convite', ler(null, `condominios/a/convites/${T}`));
+
+  const nova = { uid: 'novaUid', email: 'nova@ex.com' };
+  const uidDe = (q) => (typeof q === 'string' ? q : q.uid);
+  const aceitar = (quem, token, { membro = {}, marcar = true, auditoria = true, uid = uidDe(quem) } = {}) => commit(quem, [
+    definir(`condominios/a/membros/${uid}`, { nome: 'Nova', email: 'nova@ex.com', papel: 'zelador', permissoes: zelador,
+      ativo: true, convite: token, ...membro }, { agoraEm: 'desde' }),
+    ...(marcar ? [atualizar(`condominios/a/convites/${token}`, { usadoPor: uidDe(quem) }, { agoraEm: 'usadoEm' })] : []),
+    ...(auditoria ? [criar(`plataforma/geral/auditoria/ac-${token}`, { autor: 'Nova', autorUid: uidDe(quem),
+      acao: 'equipe.aceitar', detalhe: 'Nova aceitou o convite', condoId: 'a' }, { agoraEm: 'quando' })] : []),
+  ]);
+  await nega('outro e-mail aceita o convite', aceitar({ uid: 'intruso', email: 'intruso@ex.com' }, T));
+  await nega('aceita sem login de e-mail (anônimo)', aceitar('anon1', T, { uid: 'anon1' }));
+  await nega('aceita com permissões a mais', aceitar(nova, T, { membro: { permissoes: sindico } }));
+  await nega('aceita como síndico', aceitar(nova, T, { membro: { papel: 'sindico' } }));
+  await nega('aceita sem marcar o convite como usado', aceitar(nova, T, { marcar: false }));
+  await nega('aceita criando o cadastro de outra pessoa', aceitar(nova, T, { uid: 'outro' }));
+  await nega('aceita convite cancelado', aceitar({ uid: 'n2', email: 'novo@ex.com' }, 'cancelado-xxxxxxxxxxxxxxxx'));
+  await nega('aceita convite vencido', aceitar({ uid: 'n2', email: 'novo@ex.com' }, 'vencido-xxxxxxxxxxxxxxxxx'));
+  await permite('a convidada aceita (cadastro + convite + registro)', aceitar(nova, T));
+  await nega('o mesmo convite não vale de novo', aceitar(nova, T, { auditoria: false }));
+  await permite('a nova zeladora bloqueia máquina', proxima(nova, 'bloquearMaquina', { autor: nova.uid })); seqA = 7;
+  await nega('a nova zeladora muda as regras', proxima(nova, 'atualizarConfig', { autor: nova.uid }));
+  const T2 = 'convitecancelarxxxxxxxxx';
+  await permite('síndica convida de novo', convite('sind', T2));
+  await nega('zelador cancela convite', commit('zel', [atualizar(`condominios/a/convites/${T2}`, { cancelado: true })]));
+  await nega('síndica "cancela" mudando outro campo', commit('sind', [atualizar(`condominios/a/convites/${T2}`, { cancelado: true, papel: 'sindico' })]));
+  await permite('síndica cancela o convite', commit('sind', [atualizar(`condominios/a/convites/${T2}`, { cancelado: true })]));
+
+  console.log('\nPlataforma');
   await nega('aparelho lê os admins da plataforma', ler('cel1', 'plataforma/geral/admins/dono'));
   await permite('cada um lê o próprio cadastro de admin', ler('dono', 'plataforma/geral/admins/dono'));
   await permite('logado lê plataforma/geral', ler('cel1', 'plataforma/geral'));
   await nega('aparelho se faz admin', gravar('cel1', 'plataforma/geral/admins/cel1', { papel: 'dono', ativo: true }));
   await nega('sem login lê plataforma/geral', ler(null, 'plataforma/geral'));
+  await permite('dono lista todos os condomínios', listar('dono', 'condominios'));
+  await nega('suporte com lista de condomínios lista todos', listar('suporteB', 'condominios'));
+  await permite('suporte de B lê o cadastro de B', ler('suporteB', 'condominios/b'));
+  await nega('síndica lista os condomínios', listar('sind', 'condominios'));
+  await permite('suporte de B lê a equipe de B', listar('suporteB', 'condominios/b/membros'));
+  await permite('suporte de B convida em B', commit('suporteB', [criar('condominios/b/convites/convitedesuportexxxxxxx', {
+    email: 'sb@ex.com', nome: 'Síndico B', papel: 'sindico', permissoes: sindico, criadoPor: 'Suporte',
+    criadoPorUid: 'suporteB', cancelado: false, condominio: 'Residencial B' }, { agoraEm: 'criadoEm' })]));
+  await nega('suporte de B convida em A', commit('suporteB', [criar('condominios/a/convites/convitedesuportexxxxxxx', {
+    email: 'sb@ex.com', nome: 'X', papel: 'sindico', permissoes: sindico, criadoPor: 'Suporte',
+    criadoPorUid: 'suporteB', cancelado: false, condominio: 'A' }, { agoraEm: 'criadoEm' })]));
+  await nega('suporte desliga um condomínio (só o dono)', commit('suporteB', [atualizar('condominios/b', { ativo: false })]));
+  await permite('suporte muda o nome do condomínio', commit('suporteB', [atualizar('condominios/b', { nome: 'Residencial Bê' })]));
+
+  console.log('\nAuditoria, tarefas e modelos');
+  const registro = (quem, id, condoId) => commit(quem, [criar(`plataforma/geral/auditoria/${id}`, {
+    autor: 'X', autorUid: typeof quem === 'string' ? quem : quem.uid, acao: 'teste', detalhe: 'teste',
+    ...(condoId ? { condoId } : {}) }, { agoraEm: 'quando' })]);
+  await permite('dono registra na auditoria', registro('dono', 'r1'));
+  await permite('síndica registra algo do condomínio dela', registro('sind', 'r2', 'a'));
+  await nega('síndica registra algo de outro condomínio', registro('sind', 'r3', 'b'));
+  await nega('aparelho registra na auditoria', registro('cel1', 'r4', 'a'));
+  await nega('registro assinado por outro', commit('sind', [criar('plataforma/geral/auditoria/r5', {
+    autor: 'X', autorUid: 'dono', acao: 'x', detalhe: 'x', condoId: 'a' }, { agoraEm: 'quando' })]));
+  await nega('dono altera um registro', gravar('dono', 'plataforma/geral/auditoria/r1', { autor: 'outro' }));
+  await nega('síndica lê a auditoria', listar('sind', 'plataforma/geral/auditoria'));
+  await permite('suporte lê a auditoria', listar('suporteB', 'plataforma/geral/auditoria'));
+  await permite('dono grava tarefa em massa', gravar('dono', 'plataforma/geral/tarefas/t1', { andamento: 'concluida' }));
+  await nega('suporte grava tarefa em massa', gravar('suporteB', 'plataforma/geral/tarefas/t2', { andamento: 'concluida' }));
+  await nega('síndica lê os modelos', listar('sind', 'plataforma/geral/modelos'));
 
   console.log('\nFotos da fila');
   const foto = (quem, n) => gravar(quem, `nuvem/a/epocas/ea/fotos/${id9(n)}`, { seq: n, hash: 'x', partes: 1 });

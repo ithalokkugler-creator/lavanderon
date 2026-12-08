@@ -28,6 +28,11 @@ class _DemoOverlayState extends ConsumerState<DemoOverlay> {
   void initState() {
     super.initState();
     _sub = ref.read(lavanderonRepositoryProvider).novosAvisos().listen(_novoAviso);
+    // Trocou de condomínio (modo suporte ou convite): escuta o novo.
+    ref.listenManual(lavanderonRepositoryProvider, (_, repo) {
+      _sub?.cancel();
+      _sub = repo.novosAvisos().listen(_novoAviso);
+    });
   }
 
   @override

@@ -1,81 +1,6 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function dispositivoAtivo(id) {
-      return id is string &&
-        exists(/databases/$(database)/documents/condominios/vision/dispositivos/$(id)) &&
-        get(/databases/$(database)/documents/condominios/vision/dispositivos/$(id)).data.ativo == true;
-    }
-    function tabletPareado() {
-      return request.auth != null && request.auth.token.condoId == 'vision' &&
-        request.auth.token.role == 'tablet' && dispositivoAtivo(request.auth.uid);
-    }
-    function sessaoTabletAtiva(id, dispositivo) {
-      let sessao = get(/databases/$(database)/documents/condominios/vision/sessoesTablet/$(id)).data;
-      return sessao.ativo == true && sessao.moradorId == request.auth.uid &&
-        sessao.tabletId == dispositivo && request.time.toMillis() < sessao.expiraEmMs &&
-        dispositivoAtivo(dispositivo) &&
-        get(/databases/$(database)/documents/condominios/vision/dispositivos/$(dispositivo)).data.sessaoAtualId == id;
-    }
-    function moradorEmSessao() {
-      let id = request.auth.token.get('tabletSessaoId', null);
-      let dispositivo = request.auth.token.get('tabletId', null);
-      return (id == null && dispositivo == null) ||
-        (id is string && dispositivo is string && sessaoTabletAtiva(id, dispositivo));
-    }
-    function administrador() {
-      return request.auth != null && request.auth.token.condoId == 'vision' &&
-        request.auth.token.role == 'sindico' &&
-        exists(/databases/$(database)/documents/condominios/vision/administradores/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/condominios/vision/administradores/$(request.auth.uid)).data.ativo == true;
-    }
-    function ambienteMoradorPermitido() {
-      let ambiente = request.auth.token.get('ambiente', '');
-      let config = /databases/$(database)/documents/condominios/vision/config/ambiente;
-      return ambiente == 'local' ||
-        (ambiente in ['piloto', 'producao'] && exists(config) && get(config).data.ambiente == ambiente);
-    }
-    function apartamentoPermitido() {
-      let apto = request.auth.token.aptoId;
-      let caminho = /databases/$(database)/documents/condominios/vision/apartamentos/$(apto);
-      return apto is string && exists(caminho) &&
-        get(caminho).data.get('existente', true) == true &&
-        ambienteMoradorPermitido() &&
-        (request.auth.token.ambiente != 'piloto' || get(caminho).data.get('piloto', false) == true);
-    }
-    function member() {
-      return request.auth != null && request.auth.token.condoId == 'vision' && (
-        (request.auth.token.role == 'morador' &&
-          exists(/databases/$(database)/documents/condominios/vision/moradores/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/condominios/vision/moradores/$(request.auth.uid)).data.ativo == true &&
-          get(/databases/$(database)/documents/condominios/vision/moradores/$(request.auth.uid)).data.aptoId == request.auth.token.aptoId &&
-          apartamentoPermitido() && moradorEmSessao()) ||
-        administrador());
-    }
-    match /condominios/vision/maquinas/{id} {
-      allow read: if member() || tabletPareado() || (request.auth != null && request.auth.token.role == 'teste_local' && request.auth.token.condoId == 'vision');
-      allow write: if false;
-    }
-    match /condominios/vision/agendas/{id} {
-      allow read: if member();
-      allow write: if false;
-    }
-    match /condominios/vision/reservas/{id} {
-      allow read: if member() && (request.auth.token.role == 'sindico' || resource.data.aptoId == request.auth.token.aptoId);
-      allow write: if false;
-    }
-    match /condominios/vision/fechamentos/{id} {
-      allow read: if member() || tabletPareado();
-    }
-    match /condominios/vision/retiradas/{id} {
-      allow read: if member() || tabletPareado();
-    }
-    match /condominios/vision/dispositivos/{id} {
-      allow read: if administrador() || (tabletPareado() && request.auth.uid == id);
-    }
-    match /condominios/vision/config/tablet {
-      allow read: if administrador();
-    }
     // ================================================================
     // Plataforma multicondomínio (plano gratuito, sem Cloud Functions).
     // Cada condomínio tem uma fila de ações em nuvem/{c}; o app só
@@ -96,12 +21,14 @@ service cloud.firestore {
       return admin() && get(docAdmin()).data.papel == 'dono';
     }
     // Suporte pode ter uma lista de condomínios; sem lista = todos.
-    function adminDe(c) {
-      return admin() && (
-        get(docAdmin()).data.papel == 'dono' ||
-        !('condominios' in get(docAdmin()).data) ||
-        c in get(docAdmin()).data.condominios);
+    function semLimite() {
+      return get(docAdmin()).data.papel == 'dono' ||
+        !('condominios' in get(docAdmin()).data);
     }
+    function adminDe(c) {
+      return admin() && (semLimite() || c in get(docAdmin()).data.condominios);
+    }
+    function eu(uid) { return request.auth != null && request.auth.uid == uid; }
     function docMembro(c) {
       return /databases/$(database)/documents/condominios/$(c)/membros/$(request.auth.uid);
     }
@@ -111,6 +38,8 @@ service cloud.firestore {
     function pode(c, permissao) {
       return membro(c) && permissao in get(docMembro(c)).data.permissoes;
     }
+    // As permissões de quem está pedindo (para não dar o que não tem).
+    function minhas(c) { return get(docMembro(c)).data.permissoes; }
     function chaveDe(c) {
       return get(/databases/$(database)/documents/condominios/$(c)/privado/acesso).data.chave;
     }
@@ -120,6 +49,7 @@ service cloud.firestore {
       return request.auth != null && exists(s) && get(s).data.chave == chaveDe(c);
     }
     function vinculado(c) { return aparelho(c) || membro(c) || adminDe(c); }
+    function papelValido(p) { return p in ['sindico', 'subsindico', 'zelador', 'conselho']; }
 
     // Permissão que cada tipo de ação exige ('' = ação de morador).
     // Espelho de Permissoes.exigidaPara (lib/domain/models/permissoes.dart).
@@ -196,26 +126,94 @@ service cloud.firestore {
       }
     }
 
+    // ------------------------------------------------------------ Convites
+    // Convite novo: vale 7 dias a partir de criadoEm (hora do servidor).
+    function conviteNovoOk() {
+      let v = request.resource.data;
+      return v.keys().hasOnly(['email', 'nome', 'papel', 'permissoes', 'criadoEm',
+                               'criadoPor', 'criadoPorUid', 'cancelado', 'condominio']) &&
+        v.email is string && v.email == v.email.lower() && v.email.matches('[^@ ]+@[^@ ]+[.][^@ ]+') &&
+        v.nome is string && v.nome.size() > 0 && v.nome.size() <= 80 &&
+        papelValido(v.papel) && v.permissoes is list && v.permissoes.size() <= 20 &&
+        v.criadoEm == request.time && v.criadoPorUid == request.auth.uid &&
+        v.cancelado == false;
+    }
+    // O convite ainda vale para quem está logado (mesmo e-mail).
+    function conviteValePraMim(v) {
+      return v.get('usadoEm', null) == null && v.cancelado == false &&
+        request.time < v.criadoEm + duration.value(7, 'd') &&
+        request.auth.token.email.lower() == v.email;
+    }
+    // Quem aceita grava o próprio cadastro igual ao convite e marca o
+    // convite como usado, na mesma gravação.
+    function cadastroDoConvite(c, uid) {
+      let novo = request.resource.data;
+      let caminho = /databases/$(database)/documents/condominios/$(c)/convites/$(novo.convite);
+      let v = get(caminho).data;
+      return eu(uid) && novo.convite is string &&
+        novo.keys().hasOnly(['nome', 'email', 'papel', 'permissoes', 'ativo', 'desde', 'convite']) &&
+        conviteValePraMim(v) &&
+        novo.nome == v.nome && novo.email == v.email && novo.papel == v.papel &&
+        novo.permissoes == v.permissoes && novo.ativo == true && novo.desde == request.time &&
+        getAfter(caminho).data.get('usadoPor', '') == uid;
+    }
+
     match /condominios/{c} {
-      allow read: if vinculado(c);
-      allow write: if dono();
+      allow get: if vinculado(c);
+      // Lista de todos os condomínios: dono e suporte sem limite.
+      allow list: if admin() && semLimite();
+      allow create, delete: if dono();
+      // Excluir (desligar) é só do dono.
+      allow update: if dono() || (adminDe(c) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ativo', 'excluido']));
+
       match /membros/{uid} {
-        allow read: if (request.auth != null && request.auth.uid == uid) || membro(c) || adminDe(c);
-        // Fase 0: só o dono da plataforma cadastra a equipe. Delegar ao
-        // síndico ("equipe.gerenciar", sem conceder o que ele não tem) é a
-        // Fase 1.
-        allow write: if dono();
+        allow read: if eu(uid) || membro(c) || adminDe(c);
+        allow create, update: if adminDe(c) && papelValido(request.resource.data.papel);
+        allow delete: if dono();
+        // Síndico com "equipe.gerenciar": muda OUTRA pessoa, sem dar o que
+        // não tem e sem mexer em quem tem mais do que ele (seção 4.4).
+        allow update: if pode(c, 'equipe.gerenciar') && !eu(uid) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['permissoes', 'ativo', 'papel', 'atualizadoEm', 'atualizadoPor']) &&
+          papelValido(request.resource.data.papel) &&
+          request.resource.data.permissoes.hasOnly(minhas(c)) &&
+          resource.data.permissoes.hasOnly(minhas(c)) &&
+          request.resource.data.atualizadoPor == request.auth.uid;
+        // Aceitar um convite.
+        allow create, update: if cadastroDoConvite(c, uid);
+      }
+      match /convites/{token} {
+        // Quem tem o link (token secreto) lê o convite antes de ter conta.
+        allow get: if request.auth != null;
+        allow list: if adminDe(c) || pode(c, 'equipe.gerenciar');
+        allow create: if token.size() >= 20 && conviteNovoOk() && (adminDe(c) ||
+          (pode(c, 'equipe.gerenciar') && request.resource.data.permissoes.hasOnly(minhas(c))));
+        // Cancelar.
+        allow update: if (adminDe(c) || pode(c, 'equipe.gerenciar')) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cancelado']) &&
+          request.resource.data.cancelado == true;
+        // Aceitar: junto com o cadastro de membro de quem aceita.
+        allow update: if request.auth != null &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usadoEm', 'usadoPor']) &&
+          request.resource.data.usadoPor == request.auth.uid &&
+          request.resource.data.usadoEm == request.time &&
+          conviteValePraMim(resource.data) &&
+          getAfter(docMembro(c)).data.get('convite', '') == token;
       }
       match /sessoes/{uid} {
-        allow read: if (request.auth != null && request.auth.uid == uid) || adminDe(c);
-        allow create, update: if request.auth != null && request.auth.uid == uid &&
+        allow read: if eu(uid) || adminDe(c);
+        allow create, update: if eu(uid) &&
           request.resource.data.keys().hasOnly(['tipo', 'chave', 'criadaEm']) &&
           request.resource.data.chave == chaveDe(c);
-        allow delete: if (request.auth != null && request.auth.uid == uid) || adminDe(c);
+        allow delete: if eu(uid) || adminDe(c);
       }
       match /privado/acesso {
         allow read: if membro(c) || adminDe(c);
-        allow write: if dono();
+        allow update: if adminDe(c) &&
+          request.resource.data.keys().hasOnly(['chave']) &&
+          request.resource.data.chave is string && request.resource.data.chave.size() >= 4;
+        allow create, delete: if dono();
       }
       match /privado/interno {
         allow read, write: if adminDe(c);
@@ -223,18 +221,29 @@ service cloud.firestore {
     }
     // "Meus condomínios": cada pessoa lê os próprios vínculos.
     match /{caminho=**}/membros/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
+      allow read: if eu(uid);
     }
     match /plataforma/geral {
       allow read: if request.auth != null;   // versão mínima e aviso de sistema
       allow write: if dono();
       match /admins/{uid} {
-        allow read: if admin() || (request.auth != null && request.auth.uid == uid);
+        allow read: if admin() || eu(uid);
         allow write: if dono();
       }
       match /modelos/{id} { allow read: if admin(); allow write: if dono(); }
       match /tarefas/{id} { allow read: if admin(); allow write: if dono(); }
-      match /auditoria/{id} { allow read, create: if admin(); }   // nunca update nem delete
+      // Registro de tudo: nunca update nem delete. A equipe registra o que
+      // faz no próprio condomínio (convites, aceitar convite).
+      match /auditoria/{id} {
+        allow read: if admin();
+        allow create: if request.auth != null &&
+          request.resource.data.keys().hasOnly(['quando', 'autor', 'autorUid', 'acao', 'detalhe', 'condoId']) &&
+          request.resource.data.autorUid == request.auth.uid &&
+          request.resource.data.quando == request.time &&
+          request.resource.data.acao is string && request.resource.data.detalhe is string &&
+          (admin() || (request.resource.data.get('condoId', null) is string &&
+            getAfter(/databases/$(database)/documents/condominios/$(request.resource.data.condoId)/membros/$(request.auth.uid)).data.ativo == true));
+      }
     }
     match /{document=**} { allow read, write: if false; }
   }

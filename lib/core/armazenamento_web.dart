@@ -24,3 +24,11 @@ void apagarLocal(String chave) {
     web.window.localStorage.removeItem(chave);
   } catch (_) {}
 }
+
+/// Troca o endereço mostrado no navegador sem recarregar (ex.: tirar o
+/// `#/convite/...` depois de aceitar o convite).
+void trocarEndereco(String caminho) {
+  try {
+    web.window.history.replaceState(null, '', caminho);
+  } catch (_) {}
+}

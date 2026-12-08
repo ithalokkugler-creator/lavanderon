@@ -85,3 +85,30 @@ const definicaoExemploVision = DefinicaoCondominio(
   maquinas: [],
   exemplo: 'vision',
 );
+
+/// Definição de um condomínio novo criado pela plataforma: estrutura,
+/// máquinas e regras do assistente, mais o comunicado de boas-vindas e os
+/// tutoriais padrão.
+DefinicaoCondominio definicaoNova({
+  required String nome,
+  required String nomeCurto,
+  required List<Apartamento> apartamentos,
+  required List<Maquina> maquinas,
+  ConfigRegras config = const ConfigRegras(),
+  TravasRegras travas = TravasRegras.padrao,
+  List<Morador> moradores = const [],
+  int fusoMinutos = -180,
+  required DateTime agora,
+}) =>
+    DefinicaoCondominio(
+      nome: nome,
+      nomeCurto: nomeCurto,
+      fusoMinutos: fusoMinutos,
+      apartamentos: apartamentos,
+      moradores: moradores,
+      maquinas: maquinas,
+      config: config,
+      travas: travas,
+      noticias: [noticiaBoasVindas(condominio: nome, config: config, em: agora)],
+      tutoriais: tutoriaisVision,
+    );

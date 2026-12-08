@@ -113,3 +113,98 @@ mostra "condomínio não inicializado" até a migração. Faça tudo de uma vez:
 
 Os passos 2 e 5 precisam ir juntos: o app novo com as regras velhas (ou o
 contrário) não abre.
+
+---
+
+# Fase 1 — Área da Plataforma
+
+Primeiro na demonstração (tudo em memória), depois na nuvem (Firestore,
+plano gratuito), com as mesmas telas. **Nada disso foi publicado ainda.**
+
+## O que já está pronto
+
+| Item | Onde | Resumo |
+|---|---|---|
+| 1.1 Plataforma em memória | `lib/domain/plataforma_repository.dart`, `lib/domain/models/plataforma.dart`, `lib/data/demo/demo_plataforma_repository.dart` | Interface completa e a versão em memória com 3 condomínios de exemplo (Vision fictício, Residencial Aurora com blocos, Edifício Jardins suspenso). Cada um tem o seu motor de verdade. |
+| 1.2 Telas e rotas | `lib/ui/telas/plataforma/`, rotas `/plataforma/...` | Painel, lista, **Novo condomínio** (assistente em 6 passos), ficha (resumo com link + QR, equipe, regras e faixas, situação, histórico), Ferramentas, Modelos, Auditoria e Configurações. Guarda: `membro.plataforma`. Na demo: aba Síndico → "Entrar como CicloCerto (plataforma)". |
+| 1.3 Convites (demo) | `ConviteTela` (`/convite/{token}`), `PainelEquipe` | Convite vale 7 dias, uma vez, e o e-mail precisa bater. Na demo, o botão "abrir convite" simula a pessoa aceitando. |
+| 1.4 Equipe do síndico | `lib/ui/telas/sindico/sindico_equipe.dart`, `problemaNaConcessao` | Tela Equipe (`equipe.gerenciar`): convidar, desligar, mudar permissões, sem dar o que não tem nem mexer em si mesmo. Zelador/conselho não veem o botão de fechar a lavanderia. |
+| 1.5 Travas no motor | `RegrasAdmin.atualizarConfig`, `camposRegras` (`config.dart`) | O síndico só muda dentro da faixa (só nas regras que mudou); regra travada não muda. A plataforma passa por cima (só o limite técnico). Regras mudadas pelo síndico ficam em `personalizadas`. Configurações do síndico mostram a faixa e o cadeado. |
+| 1.6 Tarefas em massa (demo) | Ferramentas | Regra, faixa ou comunicado em todos / só quem usa o padrão / escolhidos. Prévia, relatório e desfazer (não pisa em quem mudou depois). |
+| 1.7 Suporte e auditoria (demo) | `entrarModoSuporte`, faixa roxa na área do síndico | "Abrir como síndico" registra na auditoria; mudanças de regra em modo suporte também. |
+| Suspensão | `RegrasAdmin.suspender/reativar` | Fechamento com `plataforma: true`: cancela as reservas futuras, o síndico não reabre. |
+
+Ações novas na fila (todas `plataforma.*`, que as regras já só deixam o
+dono/suporte gravar): `plataforma.config`, `plataforma.travas`,
+`plataforma.dados`, `plataforma.suspender`, `plataforma.reativar`.
+`versaoRegras` subiu para 2: ao publicar, fotos e caches antigos são
+descartados e os aparelhos reprocessam a fila (normal).
+
+Testes: `test/fase1_test.dart` e `test/plataforma_test.dart` (112 no total).
+
+## Na nuvem
+
+| Item | Onde | Resumo |
+|---|---|---|
+| Plataforma no Firestore | `lib/data/nuvem/firestore_plataforma_repository.dart` | Mesma interface da demo. Abre a fila (motor) de cada condomínio no aparelho do dono para os números do painel, as regras e as tarefas em massa. As contas comuns (resumo, prévia, executar/desfazer) ficam em `lib/data/demo/plataforma_comum.dart`, usadas pela demo e pela nuvem. |
+| Ligação no app | `lib/app/app_nuvem.dart` | Quem entra com e-mail recebe a plataforma: dono/suporte vão para `/plataforma/painel`; o síndico ganha a tela Equipe do próprio condomínio. Aparelho de morador continua sem plataforma. |
+| Convite | `_TelaConvite` em `app_nuvem.dart` | Link `/c/{codigo}/#/convite/{token}`: a pessoa vê o convite sem precisar da chave, cria a senha (ou entra, se já tem conta) **com o e-mail do convite** e vira membro. Depois o endereço volta a `/c/{codigo}/`. |
+| Regras | `firestore.rules` | Convites (criar, cancelar, aceitar), equipe pelo síndico (`equipe.gerenciar`, sem dar o que não tem, sem mexer em si nem em quem tem mais), lista de condomínios para dono/suporte sem limite, chave trocada pela plataforma, auditoria (a equipe registra só no próprio condomínio). **1.8 feito**: saíram as regras antigas da era Functions. |
+| Conferência das regras | `scripts/verificar-regras-nuvem.cjs` | 111 conferências no emulador. |
+
+Gravado no Firestore:
+
+    condominios/{c}/convites/{token}   {email, nome, papel, permissoes, criadoEm (hora do servidor),
+                                        criadoPor, criadoPorUid, cancelado, condominio, usadoEm?, usadoPor?}
+    condominios/{c}/membros/{uid}      + {desde, convite} quando veio de convite
+    plataforma/geral/tarefas/{id}      {pedido, itens, andamento, criadaEm, autor, antes}
+    plataforma/geral/modelos/{id}      {nome, descricao, config, travas, padrao}
+    plataforma/geral/auditoria/{id}    {quando, autor, autorUid, acao, detalhe, condoId?}
+
+O convite vence 7 dias depois de `criadoEm` (as regras conferem). Excluir um
+condomínio, na nuvem, desliga: marca `excluido`, apaga a chave (nenhum
+aparelho entra) e desliga a equipe; a fila fica guardada.
+
+Limites conhecidos (plano gratuito, sem Functions):
+
+- O e-mail de quem aceita não é verificado: quem tiver o link **e** criar
+  conta com aquele e-mail entra. O link é secreto (24 letras) e vale 7 dias.
+- Tarefas em massa rodam no aparelho do dono, condomínio por condomínio; se
+  a página fechar no meio, vale o que já foi aplicado (gravado a cada
+  condomínio). Depois de 15 minutos a tarefa aparece como concluída e o que
+  foi aplicado pode ser desfeito. Um condomínio com erro não para os outros.
+- Configurações globais: versão mínima, aviso para todos e contato do
+  suporte são guardados, mas o app dos condomínios ainda não os usa.
+- Suporte com lista de condomínios não executa tarefas em massa (só o dono).
+
+## Testar a nuvem nos emuladores (sem tocar no projeto real)
+
+    # 1) emuladores (Auth 9099 + Firestore 8080), projeto de teste
+    npx -y firebase-tools@latest emulators:start --only firestore,auth --project demo-ciclocerto
+    # 2) dono e condomínio de teste
+    dart run tool/plataforma.dart vision --saida <pasta>/vision-teste.json
+    dart run tool/plataforma.dart dono-emulador --emulador --email dono@teste.local --senha teste-dono-123
+    # (com CICLOCERTO_EMAIL=dono@teste.local e CICLOCERTO_SENHA=teste-dono-123)
+    dart run tool/plataforma.dart criar --emulador --codigo vision --definicao <pasta>/vision-teste.json --chave teste-vision
+    # 3) app ligado aos emuladores, servido em http://localhost:8090
+    flutter build web --release --base-href / --no-wasm-dry-run --dart-define-from-file=config/firebase.emulador.json --output build/emulador
+    node .claude/servir-emulador.js
+
+Abra `http://localhost:8090/c/vision?k=teste-vision`, entre com o dono de
+teste e use a Área da Plataforma. `config/firebase.emulador.json` só tem
+valores falsos (projeto `demo-…`), por isso pode ir para o Git.
+
+## O que falta
+
+Publicado em 07/12/2026 (regras e site). O código ainda não está no Git.
+
+1. Convidar o síndico de verdade do Vision pelo app e desligar o login
+   fictício (`membro --desligar`).
+2. Configurações globais de verdade: faixa do aviso geral, conferência da
+   versão mínima e contato do suporte no app.
+3. Alertas do painel que faltam (seção 5.2 da preparação): convite parado há
+   7 dias, sem reservas há 7 dias, foto que não bateu.
+4. Tarefa em massa à prova de repetição (`nuvem/{c}/aplicadas/{tarefaId}`).
+5. Exportar os dados antes de excluir um condomínio; limpeza de ações
+   antigas depois das fotos.
+6. Fase 2 (Blaze, só com aprovação) e Fase 3 (cobrança, domínio, LGPD).

@@ -1,18 +1,40 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../data/demo/demo_lavanderon_repository.dart';
+import '../data/demo/demo_plataforma_repository.dart';
 import '../domain/lavanderon_repository.dart';
 import '../domain/models/models.dart';
+import '../domain/plataforma_repository.dart';
 import 'equipe.dart';
 
 export 'equipe.dart';
+export 'plataforma_providers.dart';
 
-/// PONTO ÚNICO DE TROCA: hoje devolve a demo em memória. Para usar o
-/// Firebase, devolva aqui uma `FirebaseLavanderonRepository`.
+/// Área da Plataforma (dono e suporte da CicloCerto). Na demonstração, em
+/// memória, com 3 condomínios de exemplo; na versão nuvem é `null` até a
+/// versão no Firestore ficar pronta (o app_nuvem sobrescreve).
+final plataformaRepositoryProvider = Provider<PlataformaRepository?>((ref) {
+  final p = DemoPlataformaRepository();
+  ref.onDispose(p.dispose);
+  return p;
+});
+
+/// Condomínio aberto no app. Na demonstração muda quando a plataforma
+/// entra em modo suporte ou abre um convite de outro condomínio.
+class CondoAbertoNotifier extends Notifier<String> {
+  @override
+  String build() => ref.read(contaEquipeProvider)?.condoId ?? 'vision';
+  void abrir(String id) => state = id;
+}
+
+final condoAbertoProvider =
+    NotifierProvider<CondoAbertoNotifier, String>(CondoAbertoNotifier.new);
+
+/// PONTO ÚNICO DE TROCA: na demonstração, o motor do condomínio aberto
+/// (da plataforma em memória); a versão nuvem sobrescreve com a
+/// `NuvemLavanderonRepository`.
 final lavanderonRepositoryProvider = Provider<LavanderonRepository>((ref) {
-  final repo = DemoLavanderonRepository();
-  ref.onDispose(repo.dispose);
-  return repo;
+  final plataforma = ref.watch(plataformaRepositoryProvider)!;
+  return plataforma.motor(ref.watch(condoAbertoProvider));
 });
 
 final agoraProvider = StreamProvider<DateTime>(
@@ -155,8 +177,12 @@ class SessaoNotifier extends Notifier<Sessao> {
   void entrarMorador(Morador m) =>
       state = state.copyWith(perfil: Perfil.morador, morador: m);
 
-  /// Sai de tudo e volta para a tela de entrada do morador.
-  void sair() => state = const Sessao();
+  /// Sai de tudo e volta para a tela de entrada do morador (na
+  /// demonstração, também volta ao condomínio de sempre).
+  void sair() {
+    ref.invalidate(condoAbertoProvider);
+    state = const Sessao();
+  }
 
   void entrarSindico(String nome, {MembroEquipe? membro}) => state =
       state.copyWith(perfil: Perfil.sindico, adminNome: nome, membro: membro);
