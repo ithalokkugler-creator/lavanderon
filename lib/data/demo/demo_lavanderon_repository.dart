@@ -9,6 +9,7 @@ import '../../domain/lavanderon_repository.dart';
 import '../../domain/models/models.dart';
 import 'derivacao.dart';
 import 'estado_demo.dart';
+import 'historico_demo.dart';
 import 'regras_admin.dart';
 import 'regras_moradores.dart';
 import 'regras_problemas.dart';
@@ -71,20 +72,21 @@ class DemoLavanderonRepository implements LavanderonRepository {
     bool autoTick = true,
     DefinicaoCondominio? definicao,
     bool vazio = false,
-  }) : _estado = EstadoDemo(relogio ?? RelogioDemo()) {
+  })  : _estado = EstadoDemo(relogio ?? RelogioDemo()),
+        _definicao = definicao {
     _d = Derivacao(_estado);
     _reservas = RegrasReserva(_estado, _d);
     _problemas = RegrasProblemas(_estado, _d, _reservas);
     _admin = RegrasAdmin(_estado, _problemas);
     _moradores = RegrasMoradores(_estado);
-    _tick = Tick(_estado, _d);
+    _tick = Tick(_estado, _d, _problemas);
     if (definicao != null) {
       popularDeDefinicao(_estado, definicao);
     } else if (vazio) {
       _estado.inicializado = false;
       _estado.ultimoTick = _estado.relogio.inicio;
     } else {
-      popularSeedVision(_estado);
+      _popularExemplo();
     }
     _assinatura = _d.assinatura();
     if (autoTick) {
@@ -93,6 +95,9 @@ class DemoLavanderonRepository implements LavanderonRepository {
   }
 
   final EstadoDemo _estado;
+
+  /// De onde vieram os dados iniciais (`null` = o Vision de exemplo).
+  final DefinicaoCondominio? _definicao;
   late final Derivacao _d;
   late final RegrasReserva _reservas;
   late final RegrasProblemas _problemas;
@@ -146,13 +151,15 @@ class DemoLavanderonRepository implements LavanderonRepository {
 
   /// Escopo dos ids da próxima ação reprocessada (ex.: "q12").
   set escopoAcao(String? v) => _e.escopoId = v;
-  set moradorAtualId(String? id) => _e.moradorAtualId = id;
   set silenciarAvisos(bool v) => _e.silenciarAvisos = v;
   set pausarNotificacoes(bool v) => _e.pausarNotificacoes = v;
   bool get pausarNotificacoesAtivo => _e.pausarNotificacoes;
   DateTime get ultimoTick => _e.ultimoTick;
   Morador? moradorPorId(String id) =>
       _e.moradores.firstWhereOrNull((m) => m.id == id);
+
+  /// Roda a rotina por minuto até agora, sem esperar o próximo segundo.
+  void porEmDia() => _processar();
 
   /// Força todos os streams a recalcular.
   void notificarTudo() {
@@ -180,11 +187,17 @@ class DemoLavanderonRepository implements LavanderonRepository {
     if (!_e.segundos.isClosed) _e.segundos.add(null);
   }
 
+  void _popularExemplo() {
+    popularSeedVision(_e);
+    completarHistoricoDemo(_e);
+  }
+
   @override
   void restaurar() {
     _e.limpar();
     _e.relogio.reiniciar();
-    popularSeedVision(_e);
+    final d = _definicao;
+    d == null ? _popularExemplo() : popularDeDefinicao(_e, d);
     _assinatura = _d.assinatura();
     _e.notificar();
     if (!_e.segundos.isClosed) _e.segundos.add(null);
@@ -280,10 +293,8 @@ class DemoLavanderonRepository implements LavanderonRepository {
 
   @override
   Stream<List<Sugestao>> sugestoes() => _viva(() {
-        final eu = _e.moradorAtualId;
         final lista = _e.sugestoes
-            .map((s) => s.copyWith(
-                votadaPorMim: eu != null && (_e.votos[s.id]?.contains(eu) ?? false)))
+            .map((s) => s.copyWith(votantes: {...?_e.votos[s.id]}))
             .toList()
           ..sort((a, b) => b.votos.compareTo(a.votos));
         return List<Sugestao>.unmodifiable(lista);
@@ -316,6 +327,29 @@ class DemoLavanderonRepository implements LavanderonRepository {
       });
 
   @override
+  Stream<List<Fechamento>> fechamentosProgramados() =>
+      _viva(() => List.unmodifiable(_admin.fechamentosProgramados()));
+
+  @override
+  Stream<List<Ocorrencia>> avisosConduta(String aptoId) =>
+      _viva(() => List.unmodifiable(_e.ocorrencias
+          .where((o) => o.avisoCondutaEnviado && o.aptoProvavel == aptoId)
+          .sortedBy<DateTime>((o) => o.criadaEm)
+          .reversed));
+
+  /// Sem servidor: sempre em dia.
+  @override
+  Stream<EstadoConexao> conexao() => Stream.value(EstadoConexao.online);
+
+  /// De onde vem o que a plataforma publica para todos (na demonstração, a
+  /// plataforma em memória).
+  Stream<ConfigPlataforma> Function()? fonteGeral;
+
+  @override
+  Stream<ConfigPlataforma> geralPlataforma() =>
+      fonteGeral?.call() ?? Stream.value(const ConfigPlataforma());
+
+  @override
   Stream<ConfigRegras> config() => _viva(() => _e.config);
 
   @override
@@ -334,10 +368,15 @@ class DemoLavanderonRepository implements LavanderonRepository {
   Future<List<Maquina>> alternativas({
     required TipoMaquina tipo,
     required DateTime inicio,
+    DateTime? fim,
     String? excetoMaquinaId,
+    String? excetoReservaId,
   }) async {
     _processar();
-    return _d.alternativas(tipo, inicio, excetoMaquinaId: excetoMaquinaId);
+    return _d.alternativas(tipo, inicio,
+        fim: fim,
+        excetoMaquinaId: excetoMaquinaId,
+        excetoReserva: excetoReservaId);
   }
 
   // ------------------------------------------------------------ Entrar
@@ -358,13 +397,24 @@ class DemoLavanderonRepository implements LavanderonRepository {
           'Muitas tentativas. Tente de novo em 15 minutos.');
     }
     final alvo = normalizarTexto(nome);
-    final achado = alvo.isEmpty
-        ? null
-        : _e.moradores.firstWhereOrNull((m) {
+    // A tela pede o primeiro nome, mas o síndico pode ter cadastrado "Ana
+    // Lúcia" (ou a pessoa digitar o sobrenome): vale se o primeiro nome bate
+    // e um dos dois está contido no outro.
+    final parecidos = alvo.isEmpty
+        ? const <Morador>[]
+        : _e.moradores.where((m) {
             if (m.aptoId != id || !m.ativo) return false;
-            final mn = normalizarTexto(m.nome);
-            return mn == alvo || mn == alvo.split(' ').first;
-          });
+            final a = alvo.split(' '), b = normalizarTexto(m.nome).split(' ');
+            return a.first == b.first &&
+                (a.every(b.contains) || b.every(a.contains));
+          }).toList();
+    final achado =
+        parecidos.firstWhereOrNull((m) => normalizarTexto(m.nome) == alvo) ??
+            (parecidos.length == 1 ? parecidos.single : null);
+    if (achado == null && parecidos.length > 1) {
+      throw const AppErro('NOME_REPETIDO',
+          'Há mais de uma pessoa com esse nome no apartamento. Digite também o sobrenome, como o síndico cadastrou.');
+    }
     if (achado == null) {
       final lista = (_e.tentativasLogin[id] ?? [])
           .where((t) => agora.difference(t) < const Duration(minutes: 15))
@@ -379,7 +429,6 @@ class DemoLavanderonRepository implements LavanderonRepository {
           'LOGIN_INVALIDO', 'Não encontramos esse nome nesse apartamento.');
     }
     _e.tentativasLogin.remove(id);
-    _e.moradorAtualId = achado.id;
     return achado;
   }
 
@@ -425,17 +474,14 @@ class DemoLavanderonRepository implements LavanderonRepository {
     int? duracaoMin,
     String? programa,
   }) =>
-      _acao(() {
-        _e.moradorAtualId = quem.id;
-        return _reservas.reservar(
-            quem: quem,
-            inicio: inicio,
-            tipo: tipo,
-            maquinaId: maquinaId,
-            origem: origem,
-            duracaoMin: duracaoMin,
-            programa: programa);
-      });
+      _acao(() => _reservas.reservar(
+          quem: quem,
+          inicio: inicio,
+          tipo: tipo,
+          maquinaId: maquinaId,
+          origem: origem,
+          duracaoMin: duracaoMin,
+          programa: programa));
 
   @override
   Future<(Reserva lavagem, Reserva secagem)> reservarCombo({
@@ -449,19 +495,16 @@ class DemoLavanderonRepository implements LavanderonRepository {
     int? duracaoSecagemMin,
     String? programaSecagem,
   }) =>
-      _acao(() {
-        _e.moradorAtualId = quem.id;
-        return _reservas.reservarCombo(
-            quem: quem,
-            inicioLavagem: inicioLavagem,
-            lavadoraId: lavadoraId,
-            secadoraId: secadoraId,
-            origem: origem,
-            duracaoLavagemMin: duracaoLavagemMin,
-            programaLavagem: programaLavagem,
-            duracaoSecagemMin: duracaoSecagemMin,
-            programaSecagem: programaSecagem);
-      });
+      _acao(() => _reservas.reservarCombo(
+          quem: quem,
+          inicioLavagem: inicioLavagem,
+          lavadoraId: lavadoraId,
+          secadoraId: secadoraId,
+          origem: origem,
+          duracaoLavagemMin: duracaoLavagemMin,
+          programaLavagem: programaLavagem,
+          duracaoSecagemMin: duracaoSecagemMin,
+          programaSecagem: programaSecagem));
 
   @override
   Future<int> secadorasLivresApos(DateTime inicioLavagem) async {
@@ -606,8 +649,16 @@ class DemoLavanderonRepository implements LavanderonRepository {
       _acao(() => _admin.marcarAvisoLido(avisoId));
 
   @override
-  Future<void> marcarNoticiaLida(String id) =>
-      _acao(() => _admin.marcarNoticiaLida(id));
+  Future<void> marcarAvisosLidos(Iterable<String> avisoIds) =>
+      _acao(() => _admin.marcarAvisosLidos(avisoIds));
+
+  @override
+  Future<void> marcarNoticiaLida(String id, Morador quem) =>
+      _acao(() => _admin.marcarNoticiaLida(id, quem.id));
+
+  /// Ação antiga da fila, de quando ela não dizia quem leu.
+  Future<void> marcarNoticiaLidaAnonima(String id) =>
+      _acao(() => _admin.marcarNoticiaLida(id, null));
 
   @override
   Future<void> criarSugestao({
@@ -624,8 +675,10 @@ class DemoLavanderonRepository implements LavanderonRepository {
       _acao(() => _admin.votarSugestao(id, quem));
 
   @override
-  Future<void> responderAvisoConduta(String ocorrenciaId, String texto) =>
-      _acao(() => _admin.responderAvisoConduta(ocorrenciaId, texto));
+  Future<void> responderAvisoConduta(String ocorrenciaId, String texto,
+          {Morador? quem}) =>
+      _acao(() =>
+          _admin.responderAvisoConduta(ocorrenciaId, texto, quem: quem));
 
   // ------------------------------------------------------ Ações: síndico
 
@@ -645,6 +698,45 @@ class DemoLavanderonRepository implements LavanderonRepository {
   @override
   Future<void> voltarCirculacao(String maquinaId) =>
       _acao(() => _admin.voltarCirculacao(maquinaId));
+
+  @override
+  Future<int> impactoMaquina(String maquinaId, DateTime? ate) async {
+    _processar();
+    return _problemas.reservasAfetadas(maquinaId, ate).length;
+  }
+
+  @override
+  Future<Maquina> adicionarMaquina({
+    required String nome,
+    required TipoMaquina tipo,
+    String? nomeCurto,
+    int? cicloMin,
+  }) =>
+      _acao(() => _admin.adicionarMaquina(
+          nome: nome, tipo: tipo, nomeCurto: nomeCurto, cicloMin: cicloMin));
+
+  @override
+  Future<void> renomearMaquina(String maquinaId, String nome,
+          {String? nomeCurto}) =>
+      _acao(() =>
+          _admin.renomearMaquina(maquinaId, nome, nomeCurto: nomeCurto));
+
+  @override
+  Future<int> desativarMaquina(String maquinaId) =>
+      _acao(() => _admin.desativarMaquina(maquinaId));
+
+  @override
+  Future<void> reativarMaquina(String maquinaId) =>
+      _acao(() => _admin.reativarMaquina(maquinaId));
+
+  @override
+  Future<void> darBaixaRoupa(String roupaId) =>
+      _acao(() => _problemas.darBaixaRoupa(roupaId));
+
+  @override
+  Future<void> responderSugestao(String id, StatusSugestao status,
+          {String? resposta}) =>
+      _acao(() => _admin.responderSugestao(id, status, resposta: resposta));
 
   @override
   Future<void> atualizarOcorrencia(String id, StatusOcorrencia status,
@@ -705,6 +797,19 @@ class DemoLavanderonRepository implements LavanderonRepository {
   Future<void> reabrirLavanderia() => _acao(_admin.reabrirLavanderia);
 
   @override
+  Future<int> programarFechamento({
+    required String motivo,
+    required DateTime inicio,
+    required DateTime fim,
+  }) =>
+      _acao(() =>
+          _admin.programarFechamento(motivo: motivo, inicio: inicio, fim: fim));
+
+  @override
+  Future<void> cancelarFechamento(String fechamentoId) =>
+      _acao(() => _admin.cancelarFechamento(fechamentoId));
+
+  @override
   Future<void> atualizarConfigPlataforma(ConfigRegras config) =>
       _acao(() => _admin.atualizarConfig(config, plataforma: true));
 
@@ -728,8 +833,8 @@ class DemoLavanderonRepository implements LavanderonRepository {
       _acao(() => _admin.cancelarReservaAdmin(reservaId, motivo));
 
   @override
-  Future<int> impactoFechamento(DateTime? ate) async {
+  Future<int> impactoFechamento(DateTime? ate, {DateTime? de}) async {
     _processar();
-    return _admin.impactoFechamento(ate);
+    return _admin.impactoFechamento(ate, de: de);
   }
 }

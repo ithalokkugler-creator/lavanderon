@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/formatos.dart' show mesmoDia;
 import '../dominio.dart';
 import '../estado.dart';
 import '../tema/tema.dart';
@@ -20,6 +21,7 @@ Future<(String?, int)?> escolherPrograma(BuildContext context, WidgetRef ref, Ti
   return abrirFolha<(String?, int)>(
     context,
     (c) => _FolhaPrograma(tipo: tipo, programas: programas, titulo: titulo, nota: nota, maxMin: cfg.duracaoMaxMin, inicialMin: inicialMin, inicialNome: inicialNome),
+    rola: false,
   );
 }
 
@@ -39,64 +41,62 @@ class _FolhaPrograma extends StatefulWidget {
 }
 
 class _FolhaProgramaState extends State<_FolhaPrograma> {
-  Programa? get _meio => widget.programas.isEmpty ? null : widget.programas[widget.programas.length > 1 ? 1 : 0];
-  late int _min = widget.inicialMin ?? _meio?.minutos ?? 45;
-  late String? _nome = widget.inicialMin != null ? widget.inicialNome : _meio?.nome;
+  Programa? get _padrao => programaPadraoDe(widget.programas);
+  late int _min = widget.inicialMin ?? _padrao?.minutos ?? 45;
+  late String? _nome = widget.inicialMin != null ? widget.inicialNome : _padrao?.nome;
   late bool _outro = widget.inicialMin != null && !widget.programas.any((p) => p.nome == widget.inicialNome && p.minutos == widget.inicialMin);
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            const Icon(Icons.timer_rounded, color: Cores.marca),
-            const SizedBox(width: 10),
-            Expanded(child: Text(widget.titulo, style: t.titleLarge)),
-          ]),
-          const SizedBox(height: 6),
-          Text(widget.nota ?? 'Vamos avisar quando a roupa estiver pronta. Dá para ajustar depois.', style: const TextStyle(color: Cores.textoSuave)),
-          const SizedBox(height: 18),
-          Wrap(spacing: 10, runSpacing: 10, children: [
-            for (final p in widget.programas)
-              _OpcaoPrograma(
-                titulo: p.nome,
-                minutos: p.minutos,
-                selecionado: !_outro && _min == p.minutos && _nome == p.nome,
-                onTap: () => setState(() {
-                  _outro = false;
-                  _min = p.minutos;
-                  _nome = p.nome;
-                }),
-              ),
-            _OpcaoPrograma(
-              titulo: 'Outro tempo',
-              minutos: null,
-              selecionado: _outro,
-              onTap: () => setState(() {
-                _outro = true;
-                _nome = null;
-              }),
-            ),
-          ]),
-          if (_outro) ...[
-            const SizedBox(height: 18),
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              IconButton.filledTonal(onPressed: _min > 5 ? () => setState(() => _min -= 5) : null, icon: const Icon(Icons.remove)),
-              SizedBox(width: 130, child: Text(Fmt.minutos(_min), textAlign: TextAlign.center, style: t.headlineSmall)),
-              IconButton.filledTonal(onPressed: _min + 5 <= widget.maxMin ? () => setState(() => _min += 5) : null, icon: const Icon(Icons.add)),
-            ]),
-          ],
-          const SizedBox(height: 22),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(context, (_nome, _min)),
-            icon: const Icon(Icons.play_arrow_rounded),
-            label: Text('Começar · ${Fmt.minutos(_min)}'),
-          ),
-        ]),
+    final opcoes = [
+      for (final p in widget.programas)
+        _OpcaoPrograma(
+          titulo: p.nome,
+          minutos: p.minutos,
+          selecionado: !_outro && _min == p.minutos && _nome == p.nome,
+          onTap: () => setState(() {
+            _outro = false;
+            _min = p.minutos;
+            _nome = p.nome;
+          }),
+        ),
+      _OpcaoPrograma(
+        titulo: 'Outro tempo',
+        minutos: null,
+        selecionado: _outro,
+        onTap: () => setState(() {
+          _outro = true;
+          _nome = null;
+        }),
       ),
+    ];
+    // O botão fica sempre à vista, mesmo com o celular deitado.
+    return FolhaComRodape(
+      rodape: FilledButton.icon(
+        onPressed: () => Navigator.pop(context, (_nome, _min)),
+        icon: const Icon(Icons.play_arrow_rounded),
+        label: Text('Começar · ${Fmt.minutos(_min)}'),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Icon(Icons.timer_rounded, color: Cores.marca),
+          const SizedBox(width: Medidas.espacoP),
+          Expanded(child: Text(widget.titulo, style: t.titleLarge)),
+        ]),
+        const SizedBox(height: 4),
+        Text(widget.nota ?? 'O app conta o tempo e mostra quando a roupa estiver pronta. Dá para ajustar depois.', style: const TextStyle(color: Cores.textoSuave)),
+        const SizedBox(height: Medidas.espaco),
+        LayoutBuilder(builder: (context, c) => LinhasIguais(colunas: colunasPara(opcoes.length, c.maxWidth ~/ 120), children: opcoes)),
+        if (_outro) ...[
+          const SizedBox(height: Medidas.espaco),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            IconButton.filledTonal(tooltip: 'Menos 5 min', onPressed: _min > 5 ? () => setState(() => _min -= 5) : null, icon: const Icon(Icons.remove)),
+            Flexible(child: SizedBox(width: 130, child: Text(Fmt.minutos(_min), textAlign: TextAlign.center, style: t.headlineSmall))),
+            IconButton.filledTonal(tooltip: 'Mais 5 min', onPressed: _min + 5 <= widget.maxMin ? () => setState(() => _min += 5) : null, icon: const Icon(Icons.add)),
+          ]),
+        ],
+      ]),
     );
   }
 }
@@ -108,19 +108,20 @@ class _OpcaoPrograma extends StatelessWidget {
   final bool selecionado;
   final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: 132,
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: selecionado,
         child: CartaoBase(
           onTap: onTap,
-          raio: 16,
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+          raio: Medidas.raioMedio,
+          padding: const EdgeInsets.symmetric(vertical: Medidas.espacoM, horizontal: Medidas.espacoP),
           cor: selecionado ? Cores.marca : Colors.white,
           corBorda: selecionado ? Cores.marca : null,
-          child: Column(children: [
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             minutos == null
                 ? Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Icon(Icons.tune_rounded, size: 28, color: selecionado ? Colors.white : Cores.texto))
-                : Text('$minutos', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: selecionado ? Colors.white : Cores.texto)),
-            Text(minutos == null ? titulo : '$titulo · min', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: selecionado ? Colors.white70 : Cores.textoSuave, fontSize: 12.5)),
+                : FittedBox(fit: BoxFit.scaleDown, child: Text('$minutos min', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: selecionado ? Colors.white : Cores.texto))),
+            Text(titulo, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: selecionado ? Cores.claroSuave : Cores.textoSuave, fontSize: 12.5)),
           ]),
         ),
       );
@@ -129,6 +130,7 @@ class _OpcaoPrograma extends StatelessWidget {
 /// Confirma o uso. Com [maquinaId], é o "começar agora" antes do horário,
 /// possivelmente em outra máquina livre do mesmo tipo.
 Future<bool> fluxoConfirmarUso(BuildContext context, WidgetRef ref, Reserva r, ContextoAcao ctx, {String? maquinaId}) async {
+  final agora = ref.read(lavanderonRepositoryProvider).agoraAtual;
   final p = await escolherPrograma(
     context,
     ref,
@@ -138,10 +140,11 @@ Future<bool> fluxoConfirmarUso(BuildContext context, WidgetRef ref, Reserva r, C
     titulo: maquinaId == null ? 'Quanto tempo o visor da máquina mostra?' : 'Começar agora: quanto tempo o visor mostra?',
     nota: maquinaId == null
         ? null
-        : 'Sua reserva das ${Fmt.hora(r.inicio)} passa a começar agora. Se a roupa ficar pronta antes desse horário, ele fica livre para outros moradores.',
+        : 'Sua reserva ${mesmoDia(r.inicio, agora) ? 'das' : 'de ${Fmt.dia(r.inicio, agora).toLowerCase()}, às'} ${Fmt.hora(r.inicio)} passa a começar agora. Se a roupa ficar pronta antes desse horário, ele fica livre para outros moradores.',
   );
   if (p == null || !context.mounted) return false;
   try {
+    exigirMesmaPessoa(ref, ctx);
     final repo = ref.read(lavanderonRepositoryProvider);
     await repo.confirmarUso(reservaId: r.id, quem: ctx.quem, duracaoMin: p.$2, programa: p.$1, origem: ctx.origem, maquinaId: maquinaId);
     final nome = maquinaId == null ? r.maquinaNome : ((await repo.maquinas().first).where((m) => m.id == maquinaId).firstOrNull?.nome ?? r.maquinaNome);
@@ -157,8 +160,9 @@ Future<bool> fluxoUsarAgora(BuildContext context, WidgetRef ref, Maquina m, Cont
   final p = await escolherPrograma(context, ref, m.tipo, titulo: 'Usar a ${m.nome} agora');
   if (p == null || !context.mounted) return false;
   try {
+    exigirMesmaPessoa(ref, ctx);
     await ref.read(lavanderonRepositoryProvider).usarAgora(quem: ctx.quem, maquinaId: m.id, duracaoMin: p.$2, programa: p.$1, origem: ctx.origem);
-    if (context.mounted) mostrarSucesso(context, 'Pronto! ${m.nome} é sua. Avisaremos quando a roupa ficar pronta.');
+    if (context.mounted) mostrarSucesso(context, 'Pronto! ${m.nome} é sua: ${Fmt.minutos(p.$2)} no cronômetro.');
     return true;
   } catch (e) {
     if (context.mounted) mostrarErro(context, e);
@@ -168,7 +172,7 @@ Future<bool> fluxoUsarAgora(BuildContext context, WidgetRef ref, Maquina m, Cont
 
 /// Máquinas de um tipo que podem ser usadas neste instante.
 List<Maquina> maquinasLivresAgora(List<Maquina> todas, TipoMaquina tipo) =>
-    todas.where((m) => m.tipo == tipo && m.status == StatusMaquina.disponivel && m.situacao == SituacaoMaquina.livre).toList()
+    todas.where((m) => m.tipo == tipo && m.status == StatusMaquina.disponivel && m.situacao == SituacaoMaquina.livre && !m.fechada).toList()
       ..sort((a, b) => a.ordem.compareTo(b.ordem));
 
 /// Escolhe uma máquina livre agora (lista de cartões verdes).
@@ -180,23 +184,23 @@ Future<Maquina?> escolherMaquinaLivre(BuildContext context, WidgetRef ref, TipoM
   if (!context.mounted) return null;
   return abrirFolha<Maquina>(context, (c) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
+        padding: Medidas.folha,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('Qual máquina você vai usar?', style: Theme.of(c).textTheme.titleLarge),
           const SizedBox(height: 4),
           const Text('Estas estão livres agora. O cronômetro começa assim que você escolher o programa.', style: TextStyle(color: Cores.textoSuave)),
-          const SizedBox(height: 14),
+          const SizedBox(height: Medidas.espacoM),
           if (lista.isEmpty) const EstadoVazio(icone: Icons.hourglass_empty_rounded, titulo: 'Nenhuma máquina livre agora', texto: 'Reserve um horário na aba Reservar.'),
           for (final m in lista)
             Padding(
-              padding: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
               child: CartaoBase(
                 onTap: () => Navigator.pop(c, m),
                 padding: const EdgeInsets.all(14),
                 corBorda: Cores.livre.withValues(alpha: 0.4),
                 child: Row(children: [
                   IconeMaquina(m.tipo, cor: Cores.livre, tamanho: 40),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: Medidas.espacoM),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(m.nome, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
@@ -237,6 +241,8 @@ Future<bool> fluxoCancelar(BuildContext context, WidgetRef ref, Reserva r, Conte
           sim: 'Cancelar as duas',
           nao: 'Só esta');
     }
+    if (!context.mounted) return false;
+    exigirMesmaPessoa(ref, ctx);
     await repo.cancelar(r.id, ctx.quem);
     if (ambas && par != null) await repo.cancelar(par.id, ctx.quem);
     if (context.mounted) mostrarSucesso(context, ambas ? 'Lavagem e secagem canceladas.' : 'Reserva cancelada.');
@@ -249,6 +255,7 @@ Future<bool> fluxoCancelar(BuildContext context, WidgetRef ref, Reserva r, Conte
 
 Future<bool> fluxoFinalizar(BuildContext context, WidgetRef ref, Reserva r, ContextoAcao ctx) async {
   try {
+    exigirMesmaPessoa(ref, ctx);
     await ref.read(lavanderonRepositoryProvider).finalizar(r.id, ctx.quem);
     if (context.mounted) mostrarSucesso(context, '${r.maquinaNome} liberada. Obrigado!');
     return true;
@@ -261,28 +268,28 @@ Future<bool> fluxoFinalizar(BuildContext context, WidgetRef ref, Reserva r, Cont
 /// Escolhe outra máquina livre do mesmo tipo e horário.
 Future<Maquina?> escolherAlternativa(BuildContext context, WidgetRef ref, Reserva r, {required String titulo, String? texto}) async {
   final repo = ref.read(lavanderonRepositoryProvider);
-  final lista = await repo.alternativas(tipo: r.tipo, inicio: r.inicio, excetoMaquinaId: r.maquinaId);
+  final lista = await repo.alternativas(tipo: r.tipo, inicio: r.inicio, fim: r.fim, excetoMaquinaId: r.maquinaId, excetoReservaId: r.id);
   if (!context.mounted) return null;
   return abrirFolha<Maquina>(context, (c) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
+        padding: Medidas.folha,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(titulo, style: Theme.of(c).textTheme.titleLarge),
           if (texto != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(texto, style: const TextStyle(color: Cores.textoSuave))),
-          const SizedBox(height: 16),
+          const SizedBox(height: Medidas.espaco),
           if (lista.isEmpty)
             const EstadoVazio(icone: Icons.event_busy_rounded, titulo: 'Nenhuma máquina livre nesse horário', texto: 'Tente outro horário na aba Reservar.')
           else
             for (final (i, m) in lista.indexed)
               Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
                 child: CartaoBase(
                   onTap: () => Navigator.pop(c, m),
                   padding: const EdgeInsets.all(14),
                   corBorda: i == 0 ? Cores.livre : null,
                   child: Row(children: [
                     IconeMaquina(m.tipo, cor: Cores.livre, tamanho: 40),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: Medidas.espacoM),
                     Expanded(child: Text(m.nome, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
                     if (i == 0) const Selo(cor: Cores.livre, texto: 'Sugerida', icone: Icons.auto_awesome),
                     const Icon(Icons.chevron_right),
@@ -299,6 +306,7 @@ Future<bool> fluxoTrocar(BuildContext context, WidgetRef ref, Reserva r, Context
   final m = await escolherAlternativa(context, ref, r, titulo: 'Trocar de máquina', texto: 'Mesmo horário, outra máquina livre.');
   if (m == null || !context.mounted) return false;
   try {
+    exigirMesmaPessoa(ref, ctx);
     await ref.read(lavanderonRepositoryProvider).trocarMaquina(reservaId: r.id, novaMaquinaId: m.id, quem: ctx.quem);
     if (context.mounted) mostrarSucesso(context, 'Reserva movida para a ${m.nome}.');
     return true;
@@ -312,12 +320,12 @@ Future<bool> fluxoTrocar(BuildContext context, WidgetRef ref, Reserva r, Context
 Future<bool> fluxoMaquinaOcupada(BuildContext context, WidgetRef ref, Reserva r, ContextoAcao ctx) async {
   final escolha = await abrirFolha<String>(context, (c) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
+        padding: Medidas.folha,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('A ${r.maquinaNome} está ocupada?', style: Theme.of(c).textTheme.titleLarge),
           const SizedBox(height: 4),
           const Text('O que você encontrou?', style: TextStyle(color: Cores.textoSuave)),
-          const SizedBox(height: 16),
+          const SizedBox(height: Medidas.espaco),
           _OpcaoGrande(
             icone: Icons.autorenew_rounded,
             cor: Cores.emUso,
@@ -339,13 +347,13 @@ Future<bool> fluxoMaquinaOcupada(BuildContext context, WidgetRef ref, Reserva r,
   );
   if (escolha == null || !context.mounted) return false;
   if (escolha == 'parada') {
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RoupaNaMaquinaPagina(maquinaId: r.maquinaId)));
-    return true;
+    return await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => RoupaNaMaquinaPagina(maquinaId: r.maquinaId))) ?? false;
   }
   final m = await escolherAlternativa(context, ref, r,
       titulo: 'Trocar para uma máquina livre', texto: 'Sua reserva muda de máquina, mantém o horário e o uso já fica confirmado.');
   if (m == null || !context.mounted) return false;
   try {
+    exigirMesmaPessoa(ref, ctx);
     await ref.read(lavanderonRepositoryProvider).maquinaOcupada(reservaId: r.id, quem: ctx.quem, destinoMaquinaId: m.id);
     if (context.mounted) mostrarSucesso(context, 'Pronto! Você está na ${m.nome}. O uso indevido da ${r.maquinaNome} foi registrado.');
     return true;
@@ -364,15 +372,15 @@ class _OpcaoGrande extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CartaoBase(
         onTap: onTap,
-        padding: const EdgeInsets.all(16),
+        padding: Medidas.dentro,
         child: Row(children: [
           Container(
             width: 46,
             height: 46,
-            decoration: BoxDecoration(color: Cores.fundoDe(cor), borderRadius: BorderRadius.circular(14)),
+            decoration: BoxDecoration(color: Cores.fundoDe(cor), borderRadius: BorderRadius.circular(Medidas.raioMedio)),
             child: Icon(icone, color: cor),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: Medidas.espacoM),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(titulo, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
@@ -394,10 +402,10 @@ Future<void> abrirRelatar(BuildContext context, {String? maquinaId}) => abrirFol
 
         return SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
+            padding: Medidas.folha,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text('Relatar', style: Theme.of(c).textTheme.titleLarge),
-              const SizedBox(height: 14),
+              const SizedBox(height: Medidas.espacoM),
               _OpcaoGrande(icone: Icons.build_circle_rounded, cor: Cores.problema, titulo: 'Problema em uma máquina', texto: 'Não liga, vaza, não centrifuga, porta…', onTap: () => ir(RelatarMaquinaPagina(maquinaId: maquinaId))),
               const SizedBox(height: 10),
               _OpcaoGrande(icone: Icons.checkroom_rounded, cor: Cores.pronta, titulo: 'Roupa de alguém na máquina', texto: 'Avisar o dono ou registrar que você retirou', onTap: () => ir(RoupaNaMaquinaPagina(maquinaId: maquinaId))),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/texto.dart' show qtd;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
@@ -68,7 +69,7 @@ class _FerramentasTelaState extends ConsumerState<FerramentasTela> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('1. O que mudar', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
+            GrupoChips(children: [
               for (final t in TipoTarefa.values)
                 ChoiceChip(label: Text(t.rotulo), selected: _tipo == t, onSelected: (_) => setState(() {
                       _tipo = t;
@@ -76,11 +77,12 @@ class _FerramentasTelaState extends ConsumerState<FerramentasTela> {
                       if (t != TipoTarefa.regra && _escopo == EscopoTarefa.padrao) _escopo = EscopoTarefa.todos;
                     })),
             ]),
-            const SizedBox(height: 14),
+            const SizedBox(height: Medidas.espacoM),
             if (_tipo != TipoTarefa.comunicado)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: _campo,
                   decoration: const InputDecoration(labelText: 'Regra'),
                   items: [for (final c in camposRegras) DropdownMenuItem(value: c.chave, child: Text(c.rotulo))],
@@ -90,7 +92,7 @@ class _FerramentasTelaState extends ConsumerState<FerramentasTela> {
                   }),
                 ),
               ),
-            const SizedBox(height: 12),
+            const SizedBox(height: Medidas.espacoM),
             if (_tipo == TipoTarefa.regra)
               Align(
                 alignment: Alignment.centerLeft,
@@ -127,7 +129,7 @@ class _FerramentasTelaState extends ConsumerState<FerramentasTela> {
             const SizedBox(height: 20),
             Text('2. Onde', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
+            GrupoChips(children: [
               for (final e in EscopoTarefa.values)
                 if (e != EscopoTarefa.padrao || _tipo == TipoTarefa.regra)
                   ChoiceChip(label: Text(e.rotulo), selected: _escopo == e, onSelected: (_) => setState(() {
@@ -164,31 +166,33 @@ class _FerramentasTelaState extends ConsumerState<FerramentasTela> {
                 expandir: false,
                 onPressed: () async {
                   final p = await plataforma.prever(_pedido);
-                  setState(() => _previa = p);
+                  if (mounted) setState(() => _previa = p);
+                  return true;
                 },
               ),
             ]),
           ]),
         ),
         if (_previa != null) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: Medidas.espaco),
           _CartaoPrevia(
             previa: _previa!,
             onConfirmar: () async {
               final id = await plataforma.executar(_previa!.pedido);
               final t = await plataforma.acompanhar(id).first;
-              if (!mounted) return;
+              if (!mounted) return true;
               setState(() => _previa = null);
-              mostrarSucesso(this.context, '${t.aplicados} de ${t.previstos} aplicados.');
+              mostrarSucesso(this.context, 'Aplicado em ${t.aplicados} de ${qtd(t.previstos, 'condomínio')}.');
+              return true;
             },
           ),
         ],
-        const SizedBox(height: 22),
+        const SizedBox(height: Medidas.espacoG),
         const TituloSecao('Tarefas feitas'),
         if (tarefas.isEmpty)
           const EstadoVazio(icone: Icons.auto_fix_high_rounded, titulo: 'Nenhuma tarefa ainda')
         else
-          for (final t in tarefas) Padding(padding: const EdgeInsets.only(bottom: 10), child: _CartaoTarefa(t)),
+          for (final t in tarefas) Padding(padding: const EdgeInsets.only(bottom: Medidas.entreCartoes), child: _CartaoTarefa(t)),
       ],
     );
   }
@@ -197,7 +201,7 @@ class _FerramentasTelaState extends ConsumerState<FerramentasTela> {
 class _CartaoPrevia extends StatelessWidget {
   const _CartaoPrevia({required this.previa, required this.onConfirmar});
   final PreviaTarefa previa;
-  final Future<void> Function() onConfirmar;
+  final Future<bool> Function() onConfirmar;
 
   @override
   Widget build(BuildContext context) {
@@ -209,26 +213,27 @@ class _CartaoPrevia extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Prévia: ${previa.pedido.descricao}', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 4),
-        Text(
+        TextoPartes(
           [
-            '${previa.mudam} condomínio(s) mudam',
-            if (mantem > 0) '$mantem mantêm o valor que o síndico escolheu',
-            if (iguais > 0) '$iguais já estão assim',
-            if (fora > 0) '$fora suspenso(s) ficam de fora',
+            qtd(previa.mudam, 'condomínio muda', 'condomínios mudam'),
+            if (mantem > 0) '${qtd(mantem, 'mantém', 'mantêm')} o valor que o síndico escolheu',
+            if (iguais > 0) '${qtd(iguais, 'já está', 'já estão')} assim',
+            if (fora > 0) qtd(fora, 'suspenso fica de fora', 'suspensos ficam de fora'),
           ].join(' · '),
           style: const TextStyle(fontWeight: FontWeight.w800, color: Cores.marca),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: Medidas.espacoP),
         for (final i in previa.itens) _LinhaItem(i),
-        const SizedBox(height: 12),
-        Row(children: [
-          BotaoAcao(
+        const SizedBox(height: Medidas.espacoM),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: BotaoAcao(
             rotulo: 'Confirmar em ${previa.mudam}',
             icone: Icons.check_rounded,
             expandir: false,
             onPressed: previa.mudam == 0 ? null : onConfirmar,
           ),
-        ]),
+        ),
       ]),
     );
   }
@@ -248,14 +253,13 @@ class _LinhaItem extends StatelessWidget {
     };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(children: [
-        Expanded(child: Text(i.nome, style: const TextStyle(fontWeight: FontWeight.w700))),
+      child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 2, children: [
+        Text(i.nome, style: const TextStyle(fontWeight: FontWeight.w700)),
         if (i.antes != null || i.depois != null)
           Text(
             [if (i.antes != null) i.antes!, if (i.depois != null) i.depois!].join(' → '),
             style: const TextStyle(color: Cores.textoSuave),
           ),
-        const SizedBox(width: 10),
         Selo(cor: cor, texto: i.aplicado ? 'Aplicado' : (i.mensagem ?? i.situacao.rotulo)),
       ]),
     );
@@ -272,9 +276,9 @@ class _CartaoTarefa extends ConsumerWidget {
           childrenPadding: EdgeInsets.zero,
           shape: const Border(),
           title: Text(t.pedido.descricao, style: const TextStyle(fontWeight: FontWeight.w800)),
-          subtitle: Text(
+          subtitle: TextoPartes(
             '${Fmt.dataCurta(t.criadaEm)}, ${Fmt.hora(t.criadaEm)} · ${t.pedido.escopo.rotulo} · '
-            '${t.andamento == AndamentoTarefa.desfeita ? 'desfeita' : '${t.aplicados} de ${t.previstos} aplicados'}${t.erros > 0 ? ' · ${t.erros} erro(s)' : ''}',
+            '${t.andamento == AndamentoTarefa.desfeita ? 'desfeita' : 'aplicado em ${t.aplicados} de ${t.previstos}'}${t.erros > 0 ? ' · ${qtd(t.erros, 'erro')}' : ''}',
           ),
           trailing: t.podeDesfazer
               ? TextButton.icon(

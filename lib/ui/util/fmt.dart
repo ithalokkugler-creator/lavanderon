@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:lavanderon/core/formatos.dart' show inicioDoDia;
+import 'package:lavanderon/core/texto.dart' show qtd;
 
 /// Formatação pt-BR usada pelas telas.
 abstract final class Fmt {
@@ -27,8 +28,19 @@ abstract final class Fmt {
     return dataCurta(d);
   }
 
+  /// "19:00–20:00". Mostre com `TextoPartes`, que não parte o horário no meio.
+  static String horas(DateTime ini, DateTime fim) => '${hora(ini)}–${hora(fim)}';
+
   /// "Hoje, 19:00–20:00"
-  static String intervalo(DateTime ini, DateTime fim, DateTime agora) => '${dia(ini, agora)}, ${hora(ini)}–${hora(fim)}';
+  static String intervalo(DateTime ini, DateTime fim, DateTime agora) => '${dia(ini, agora)}, ${horas(ini, fim)}';
+
+  /// "sáb, 28/11, 08:00 às 12:00", "sáb, 28/11, 08:00 até dom, 29/11, 12:00"
+  /// ou "a partir de sáb, 28/11, 08:00" (sem fim).
+  static String periodo(DateTime ini, DateTime? fim, DateTime agora) {
+    final de = '${dia(ini, agora)}, ${hora(ini)}';
+    if (fim == null) return 'a partir de $de';
+    return inicioDoDia(ini) == inicioDoDia(fim) ? '$de às ${hora(fim)}' : '$de até ${dia(fim, agora)}, ${hora(fim)}';
+  }
 
   /// "32:15" ou "1:05:20"
   static String cronometro(Duration d) {
@@ -52,7 +64,7 @@ abstract final class Fmt {
       txt = r == 0 ? '$h h' : '$h h $r min';
     } else {
       final d = min ~/ (60 * 24);
-      txt = d == 1 ? '1 dia' : '$d dias';
+      txt = qtd(d, 'dia');
     }
     return dif.isNegative ? 'há $txt' : 'em $txt';
   }

@@ -1,5 +1,6 @@
 export 'aviso.dart';
 export 'condominio.dart';
+export 'conexao.dart';
 export 'config.dart';
 export 'conteudo.dart';
 export 'estatisticas.dart';

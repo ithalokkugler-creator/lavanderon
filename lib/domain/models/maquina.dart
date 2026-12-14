@@ -41,6 +41,7 @@ class Maquina {
     this.proximaReservaApto,
     this.alerta,
     this.roupaDeOutroMorador = false,
+    this.fechada = false,
   });
 
   final String id;
@@ -57,7 +58,8 @@ class Maquina {
   final String? reservaAtualId;
   final DateTime? previsaoFim;
 
-  /// Início da próxima reserva HOJE. `null` = livre pelo resto do dia.
+  /// Início da próxima reserva ou do próximo fechamento da lavanderia HOJE.
+  /// `null` = livre pelo resto do dia.
   final DateTime? livreAte;
   final DateTime? proximaReservaInicio;
   final String? proximaReservaApto;
@@ -66,7 +68,15 @@ class Maquina {
   final String? alerta;
   final bool roupaDeOutroMorador;
 
+  /// A lavanderia está fechada agora: ninguém começa a usar.
+  final bool fechada;
+
   bool get indisponivel => status != StatusMaquina.disponivel;
+
+  /// Nada marcado nela (reserva ou fechamento) antes de [ate].
+  bool livreDireto(DateTime ate) =>
+      !(livreAte?.isBefore(ate) ?? false) &&
+      !(proximaReservaInicio?.isBefore(ate) ?? false);
 
   Maquina copyWith({
     String? nome,
@@ -85,6 +95,7 @@ class Maquina {
     Object? proximaReservaApto = kUnset,
     Object? alerta = kUnset,
     bool? roupaDeOutroMorador,
+    bool? fechada,
   }) =>
       Maquina(
         id: id,
@@ -109,5 +120,6 @@ class Maquina {
             escolher<String>(proximaReservaApto, this.proximaReservaApto),
         alerta: escolher<String>(alerta, this.alerta),
         roupaDeOutroMorador: roupaDeOutroMorador ?? this.roupaDeOutroMorador,
+        fechada: fechada ?? this.fechada,
       );
 }

@@ -3,13 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/texto.dart' show qtd;
 import '../../dominio.dart';
 import '../../estado.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
+import '../../util/navegacao.dart';
+import '../../fluxos/fluxos.dart';
 import '../../widgets/base.dart';
+import '../../widgets/kpi.dart';
 import '../../widgets/reserva_widgets.dart';
 import '../../widgets/roupa_widgets.dart';
+import 'aviso_roupa_opcao.dart';
 import 'shell_morador.dart';
 
 class MaisTela extends ConsumerWidget {
@@ -20,10 +25,11 @@ class MaisTela extends ConsumerWidget {
     if (m == null) return const SizedBox();
     final avisos = ref.watch(avisosProvider(m.aptoId)).value ?? const <Aviso>[];
     final naoLidos = avisos.where((a) => !a.lido).length;
+    final conduta = ref.watch(avisosCondutaProvider(m.aptoId)).value ?? const <Ocorrencia>[];
     final apto = (ref.watch(apartamentosProvider).value ?? const <Apartamento>[]).firstWhereOrNull((a) => a.id == m.aptoId);
     final conta = ref.watch(contaEquipeProvider);
     final ondeMora = [
-      'Apartamento ${apto?.rotulo ?? m.aptoId}',
+      '${MediaQuery.sizeOf(context).width < MediaQuery.textScalerOf(context).scale(360) ? 'Ap' : 'Apartamento'} ${apto?.rotulo ?? m.aptoId}',
       if (apto?.bloco != null) 'Bloco ${apto!.bloco}',
       if ((apto?.andar ?? 0) > 0) '${apto!.andar}º andar',
     ].join(' · ');
@@ -33,6 +39,9 @@ class MaisTela extends ConsumerWidget {
       (Icons.notifications_rounded, 'Avisos', 'Tudo que o sistema te avisou', '/m/avisos', naoLidos),
       (Icons.inventory_2_rounded, 'Roupas retiradas', 'Roupas fora da máquina esperando o dono', '/m/roupas', 0),
       (Icons.assignment_rounded, 'Minhas ocorrências', 'Problemas que você relatou', '/m/ocorrencias', 0),
+      // Só para quem recebeu algum: não assusta os outros.
+      if (conduta.isNotEmpty)
+        (Icons.gavel_rounded, 'Avisos de conduta', 'Do síndico, com espaço para a sua resposta', '/m/conduta', conduta.where((o) => o.aberta && o.respostaApto == null).length),
       (Icons.lightbulb_rounded, 'Sugestões', 'Ideias para o app e a lavanderia', '/m/sugestoes', 0),
     ];
     return PaginaMorador(titulo: 'Mais', filhos: [
@@ -40,11 +49,11 @@ class MaisTela extends ConsumerWidget {
         padding: const EdgeInsets.all(20),
         child: Row(children: [
           CircleAvatar(radius: 28, backgroundColor: Cores.marca, child: Text(m.nome.characters.first, style: const TextStyle(fontSize: 24, color: Colors.white, fontWeight: FontWeight.w900))),
-          const SizedBox(width: 16),
+          const SizedBox(width: Medidas.espaco),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(m.nome, style: Theme.of(context).textTheme.titleLarge),
-              Text(ondeMora, style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+              TextoPartes(ondeMora, style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
             ]),
           ),
           OutlinedButton.icon(
@@ -57,7 +66,7 @@ class MaisTela extends ConsumerWidget {
           ),
         ]),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: Medidas.espaco),
       LayoutBuilder(builder: (context, c) {
         final cols = c.maxWidth >= 900 ? 3 : (c.maxWidth >= 560 ? 2 : 1);
         return Wrap(spacing: 12, runSpacing: 12, children: [
@@ -65,10 +74,10 @@ class MaisTela extends ConsumerWidget {
             SizedBox(
               width: (c.maxWidth - (cols - 1) * 12) / cols,
               child: CartaoBase(
-                onTap: () => context.go(rota),
+                onTap: () => abrirTela(context, rota),
                 child: Row(children: [
-                  Contador(n, child: Container(width: 46, height: 46, decoration: BoxDecoration(color: Cores.fundoDe(Cores.marca), borderRadius: BorderRadius.circular(14)), child: Icon(ic, color: Cores.marca))),
-                  const SizedBox(width: 14),
+                  Contador(n, child: Container(width: 46, height: 46, decoration: BoxDecoration(color: Cores.fundoDe(Cores.marca), borderRadius: BorderRadius.circular(Medidas.raioMedio)), child: Icon(ic, color: Cores.marca))),
+                  const SizedBox(width: Medidas.espacoM),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)), Text(s, style: const TextStyle(color: Cores.textoSuave, fontSize: 13))])),
                   const Icon(Icons.chevron_right),
                 ]),
@@ -76,6 +85,8 @@ class MaisTela extends ConsumerWidget {
             ),
         ]);
       }),
+      const SizedBox(height: Medidas.espacoM),
+      const OpcaoAvisoRoupa(),
       const SizedBox(height: 20),
       const CartaoBase(
         cor: Color(0xFFF7F9FC),
@@ -86,7 +97,7 @@ class MaisTela extends ConsumerWidget {
         ]),
       ),
       if (conta != null) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         Center(
           child: TextButton.icon(
             onPressed: () => conta.trocarCondominio(),
@@ -103,14 +114,29 @@ class MinhasReservasTela extends ConsumerWidget {
   const MinhasReservasTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final m = ref.watch(sessaoProvider).morador;
+    if (m == null) return const SizedBox(); // Saindo da conta.
+    final agora = ref.horaDaTela();
     final lista = (ref.watch(reservasDoAptoProvider(m.aptoId)).value ?? const <Reserva>[])
         .where((r) => (r.status == StatusReserva.agendada || r.status == StatusReserva.emUso || r.status == StatusReserva.precisaAcao) && r.fim.isAfter(agora))
         .sortedBy((r) => r.inicio);
+    final ctx = ref.watch(contextoAcaoProvider);
     return PaginaMorador(titulo: 'Minhas reservas', subtitulo: 'Todas as pessoas do Ap ${m.aptoId}', voltar: true, filhos: [
-      if (lista.isEmpty) EstadoVazio(icone: Icons.event_available_rounded, titulo: 'Nenhuma reserva futura', acao: 'Reservar', onAcao: () => context.go('/m/reservar')),
-      for (final r in lista) Padding(padding: const EdgeInsets.only(bottom: 10), child: LinhaReserva(reserva: r, agora: agora, onTap: () => context.go('/m/reserva/${r.id}'))),
+      if (lista.isEmpty) EstadoVazio(icone: Icons.event_available_rounded, titulo: 'Nenhuma reserva futura', acao: 'Reservar', onAcao: () => abrirTela(context, '/m/reservar')),
+      for (final r in lista)
+        Padding(
+          padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
+          child: LinhaReserva(
+            reserva: r,
+            agora: agora,
+            onTap: () => abrirTela(context, '/m/reserva/${r.id}'),
+            onCancelar: ctx == null || r.status != StatusReserva.agendada ? null : () => fluxoCancelar(context, ref, r, ctx),
+          ),
+        ),
+      if (lista.isNotEmpty) ...[
+        const SizedBox(height: Medidas.espacoP),
+        FilledButton.icon(onPressed: () => abrirTela(context, '/m/reservar'), icon: const Icon(Icons.add_rounded), label: const Text('Fazer nova reserva')),
+      ],
     ]);
   }
 }
@@ -125,8 +151,9 @@ class _HistoricoTelaState extends ConsumerState<HistoricoTela> {
   bool _soMinhas = false;
   @override
   Widget build(BuildContext context) {
-    final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final m = ref.watch(sessaoProvider).morador;
+    if (m == null) return const SizedBox(); // Saindo da conta.
+    final agora = ref.horaDaTela();
     final todas = (ref.watch(reservasDoAptoProvider(m.aptoId)).value ?? const <Reserva>[])
         .where((r) => r.status != StatusReserva.agendada && r.status != StatusReserva.emUso && r.status != StatusReserva.precisaAcao)
         .where((r) => !_soMinhas || r.criadaPorNome == m.nome)
@@ -136,39 +163,25 @@ class _HistoricoTelaState extends ConsumerState<HistoricoTela> {
     final mes = todas.where((r) => r.inicio.month == agora.month && r.inicio.year == agora.year).toList();
     final concl = mes.where((r) => r.status == StatusReserva.concluida).toList();
     final noShow = mes.where((r) => r.status == StatusReserva.naoCompareceu).length;
-    final taxa = (concl.length + noShow) == 0 ? 100 : (concl.length * 100 / (concl.length + noShow)).round();
+    // Sem nenhum uso no mês não há o que medir.
+    final taxa = (concl.length + noShow) == 0 ? null : (concl.length * 100 / (concl.length + noShow)).round();
     final maisUsada = groupBy(concl, (Reserva r) => r.maquinaNome).entries.sortedBy<num>((e) => -e.value.length).firstOrNull?.key ?? '—';
     final horario = groupBy(concl, (Reserva r) => r.inicio.hour).entries.sortedBy<num>((e) => -e.value.length).firstOrNull?.key;
     final porMes = groupBy(todas, (Reserva r) => dataComo(r.inicio, r.inicio.year, r.inicio.month));
 
-    return PaginaMorador(titulo: 'Histórico', voltar: true, acoes: [
+    return PaginaMorador(titulo: 'Histórico', voltar: true, sobDemanda: true, acoes: [
       FilterChip(label: const Text('Só as minhas'), selected: _soMinhas, onSelected: (v) => setState(() => _soMinhas = v)),
     ], filhos: [
-      LayoutBuilder(builder: (context, c) {
-        final cols = c.maxWidth >= 760 ? 4 : 2;
-        final w = (c.maxWidth - (cols - 1) * 12) / cols;
-        Widget card(String v, String r, IconData ic, Color cor) => SizedBox(
-              width: w,
-              child: CartaoBase(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Icon(ic, color: cor),
-                  const SizedBox(height: 8),
-                  Text(v, style: Theme.of(context).textTheme.headlineSmall),
-                  Text(r, style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700, fontSize: 13)),
-                ]),
-              ),
-            );
-        return Wrap(spacing: 12, runSpacing: 12, children: [
-          card('${concl.where((r) => r.tipo == TipoMaquina.lavadora).length} + ${concl.where((r) => r.tipo == TipoMaquina.secadora).length}', 'lavagens + secagens no mês', Icons.local_laundry_service_rounded, Cores.marca),
-          card('$taxa%', noShow == 0 ? 'comparecimento' : 'comparecimento · $noShow faltas', Icons.verified_rounded, taxa >= 80 ? Cores.livre : Cores.reservada),
-          card(maisUsada, 'máquina mais usada', Icons.star_rounded, Cores.reservada),
-          card(horario == null ? '—' : '${horario.toString().padLeft(2, '0')}h', 'horário preferido', Icons.schedule_rounded, Cores.agua),
-        ]);
-      }),
+      GradeKpis([
+        Kpi(valor: '${concl.where((r) => r.tipo == TipoMaquina.lavadora).length} + ${concl.where((r) => r.tipo == TipoMaquina.secadora).length}', rotulo: 'lavagens + secagens no mês', icone: Icons.local_laundry_service_rounded, cor: Cores.marca),
+        Kpi(valor: taxa == null ? '—' : '$taxa%', rotulo: noShow == 0 ? 'comparecimento' : 'comparecimento · ${qtd(noShow, 'falta')}', icone: Icons.verified_rounded, cor: taxa == null || taxa >= 80 ? Cores.livre : Cores.reservada),
+        Kpi(valor: maisUsada, rotulo: 'máquina mais usada', icone: Icons.star_rounded, cor: Cores.reservada),
+        Kpi(valor: horario == null ? '—' : '${horario.toString().padLeft(2, '0')}h', rotulo: 'horário preferido', icone: Icons.schedule_rounded, cor: Cores.aguaEscura),
+      ]),
       const SizedBox(height: 10),
       if (todas.isEmpty) const EstadoVazio(icone: Icons.history_rounded, titulo: 'Sem histórico ainda'),
       for (final e in porMes.entries) ...[
-        TituloSecao(Fmt.dataLonga(e.key).split(' de ').skip(1).join(' de ').replaceFirstMapped(RegExp(r'^\w'), (x) => x[0]!.toUpperCase()), subtitulo: '${e.value.length} registros'),
+        TituloSecao(Fmt.dataLonga(e.key).split(' de ').skip(1).join(' de ').replaceFirstMapped(RegExp(r'^\w'), (x) => x[0]!.toUpperCase()), subtitulo: qtd(e.value.length, 'registro')),
         for (final r in e.value) Padding(padding: const EdgeInsets.only(bottom: 8), child: LinhaReserva(reserva: r, agora: agora)),
       ],
     ]);
@@ -189,46 +202,53 @@ class AvisosTela extends ConsumerWidget {
   const AvisosTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final m = ref.watch(sessaoProvider).morador;
+    if (m == null) return const SizedBox(); // Saindo da conta.
+    final agora = ref.horaDaTela();
     final lista = (ref.watch(avisosProvider(m.aptoId)).value ?? const <Aviso>[]).sortedBy((a) => a.criadoEm).reversed.toList();
     final repo = ref.read(lavanderonRepositoryProvider);
     return PaginaMorador(
       titulo: 'Avisos',
       voltar: true,
+      sobDemanda: true,
       acoes: [
         if (lista.any((a) => !a.lido))
           TextButton(
-            onPressed: () {
-              for (final a in lista.where((a) => !a.lido)) {
-                repo.marcarAvisoLido(a.id);
+            onPressed: () async {
+              try {
+                await repo.marcarAvisosLidos([for (final a in lista) if (!a.lido) a.id]);
+              } catch (e) {
+                if (context.mounted) mostrarErro(context, e);
               }
             },
-            child: const Text('Marcar todos como lidos'),
+            // Na tela mais estreita o texto inteiro cortava o título.
+            child: Text(MediaQuery.sizeOf(context).width < MediaQuery.textScalerOf(context).scale(360) ? 'Marcar lidos' : 'Marcar todos como lidos'),
           ),
       ],
       filhos: [
         if (lista.isEmpty) const EstadoVazio(icone: Icons.notifications_none_rounded, titulo: 'Nenhum aviso'),
         for (final a in lista)
           Padding(
-            padding: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
             child: Builder(builder: (context) {
               final (ic, cor) = visualAviso(a.categoria);
               return CartaoBase(
                 cor: a.lido ? Colors.white : const Color(0xFFF5F9FF),
                 corBorda: a.lido ? null : Cores.marca.withValues(alpha: 0.25),
                 onTap: () {
-                  repo.marcarAvisoLido(a.id);
-                  if (a.rota != null) context.go(a.rota!.startsWith('/m') ? a.rota! : '/m${a.rota}');
+                  // Sem internet, o aviso só continua como não lido.
+                  if (!a.lido) repo.marcarAvisoLido(a.id).ignore();
+                  final rota = a.categoria == CategoriaAviso.conduta ? '/conduta' : a.rota;
+                  if (rota != null) abrirTela(context, rota.startsWith('/m/') ? rota : '/m$rota');
                 },
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(width: 40, height: 40, decoration: BoxDecoration(color: Cores.fundoDe(cor), borderRadius: BorderRadius.circular(12)), child: Icon(ic, color: cor, size: 22)),
-                  const SizedBox(width: 12),
+                  Container(width: 40, height: 40, decoration: BoxDecoration(color: Cores.fundoDe(cor), borderRadius: BorderRadius.circular(Medidas.raioPequeno)), child: Icon(ic, color: cor, size: 22)),
+                  const SizedBox(width: Medidas.espacoM),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(a.titulo, style: TextStyle(fontWeight: a.lido ? FontWeight.w700 : FontWeight.w900)),
                       const SizedBox(height: 2),
-                      Text(a.corpo, style: const TextStyle(color: Cores.textoSuave, fontSize: 13.5)),
+                      Text(a.corpoSemTitulo, style: const TextStyle(color: Cores.textoSuave, fontSize: 13.5)),
                       const SizedBox(height: 4),
                       Text(Fmt.relativo(a.criadoEm, agora), style: const TextStyle(color: Cores.textoFraco, fontSize: 12, fontWeight: FontWeight.w700)),
                     ]),
@@ -268,39 +288,32 @@ class OcorrenciasMoradorTela extends ConsumerWidget {
   const OcorrenciasMoradorTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final m = ref.watch(sessaoProvider).morador!;
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final m = ref.watch(sessaoProvider).morador;
+    if (m == null) return const SizedBox(); // Saindo da conta.
+    final agora = ref.horaDaTela();
     final lista = (ref.watch(ocorrenciasProvider).value ?? const <Ocorrencia>[]).where((o) => o.relatorApto == m.aptoId).sortedBy((o) => o.criadaEm).reversed.toList();
-    return PaginaMorador(titulo: 'Minhas ocorrências', voltar: true, filhos: [
+    return PaginaMorador(titulo: 'Minhas ocorrências', voltar: true, sobDemanda: true, filhos: [
       if (lista.isEmpty) const EstadoVazio(icone: Icons.assignment_turned_in_rounded, titulo: 'Nada relatado', texto: 'Quando você relatar um problema, ele aparece aqui com a resposta do síndico.'),
       for (final o in lista)
         Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
           child: Builder(builder: (context) {
             final (st, cor) = visualStatusOcorrencia(o.status);
             return CartaoBase(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
                   Selo(cor: Cores.marca, texto: nomeTipoOcorrencia(o.tipo)),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: Medidas.espacoP),
                   Selo(cor: cor, texto: st),
                   const Spacer(),
                   Text(Fmt.relativo(o.criadaEm, agora), style: const TextStyle(color: Cores.textoFraco, fontSize: 12.5, fontWeight: FontWeight.w700)),
                 ]),
                 const SizedBox(height: 10),
-                Text('${o.categoria}${o.maquinaNome == null ? '' : ' · ${o.maquinaNome}'}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                TextoPartes('${o.categoria}${o.maquinaNome == null ? '' : ' · ${o.maquinaNome}'}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                 if (o.descricao != null) Text(o.descricao!, style: const TextStyle(color: Cores.textoSuave)),
                 if (o.resposta != null) ...[
                   const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(color: Cores.fundoDe(Cores.marca), borderRadius: BorderRadius.circular(12)),
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Icon(Icons.admin_panel_settings_rounded, color: Cores.marca, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text('Síndico: ${o.resposta}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                    ]),
-                  ),
+                  _RespostaSindico(o.resposta!),
                 ],
               ]),
             );
@@ -308,6 +321,21 @@ class OcorrenciasMoradorTela extends ConsumerWidget {
         ),
     ]);
   }
+}
+
+class _RespostaSindico extends StatelessWidget {
+  const _RespostaSindico(this.texto);
+  final String texto;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: Cores.fundoDe(Cores.marca), borderRadius: BorderRadius.circular(Medidas.raioPequeno)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.admin_panel_settings_rounded, color: Cores.marca, size: 20),
+          const SizedBox(width: Medidas.espacoP),
+          Expanded(child: Text('Síndico: $texto', style: const TextStyle(fontWeight: FontWeight.w600))),
+        ]),
+      );
 }
 
 String nomeStatusSugestao(StatusSugestao s) => switch (s) {
@@ -331,38 +359,59 @@ class SugestoesTela extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ctx = ref.watch(contextoAcaoProvider);
-    final lista = (ref.watch(sugestoesProvider).value ?? const <Sugestao>[]).sortedBy<num>((s) => -s.votos);
+    final sugestoes = ref.watch(sugestoesProvider);
+    final lista = (sugestoes.value ?? const <Sugestao>[]).sortedBy<num>((s) => -s.votos);
     return PaginaMorador(
       titulo: 'Sugestões',
       subtitulo: 'Vote nas ideias que você quer ver',
       voltar: true,
-      fab: ctx == null ? null : FloatingActionButton.extended(onPressed: () => _nova(context, ref, ctx), icon: const Icon(Icons.add_rounded), label: const Text('Nova sugestão')),
       filhos: [
+        if (ctx != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Medidas.espacoM),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Cores.marca),
+              onPressed: () => _nova(context, ref, ctx),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Nova sugestão'),
+            ),
+          ),
+        if (lista.isEmpty)
+          CarregandoOuNada(
+            carregando: sugestoes.isLoading && !sugestoes.hasValue,
+            vazio: const EstadoVazio(icone: Icons.lightbulb_outline_rounded, titulo: 'Nenhuma sugestão ainda', texto: 'Toque em "Nova sugestão" para dar a primeira ideia.'),
+          ),
         for (final s in lista)
           Padding(
-            padding: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
             child: CartaoBase(
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Column(children: [
                   IconButton.filledTonal(
-                    isSelected: s.votadaPorMim,
+                    isSelected: s.votadaPor(ctx?.quem.id),
                     selectedIcon: const Icon(Icons.thumb_up_alt_rounded),
                     icon: const Icon(Icons.thumb_up_alt_outlined),
-                    onPressed: ctx == null ? null : () => ref.read(lavanderonRepositoryProvider).votarSugestao(s.id, ctx.quem),
+                    tooltip: s.votadaPor(ctx?.quem.id) ? 'Tirar meu voto' : 'Votar nesta ideia',
+                    onPressed: ctx == null
+                        ? null
+                        : () async {
+                            try {
+                              await ref.read(lavanderonRepositoryProvider).votarSugestao(s.id, ctx.quem);
+                            } catch (e) {
+                              if (context.mounted) mostrarErro(context, e);
+                            }
+                          },
                   ),
                   Text('${s.votos}', style: const TextStyle(fontWeight: FontWeight.w900)),
                 ]),
-                const SizedBox(width: 12),
+                const SizedBox(width: Medidas.espacoM),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Wrap(spacing: 8, runSpacing: 6, children: [Selo(cor: corStatusSugestao(s.status), texto: nomeStatusSugestao(s.status)), Selo(cor: Cores.marca, texto: s.categoria)]),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: Medidas.espacoP),
                     Text(s.titulo, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                     Text(s.descricao, style: const TextStyle(color: Cores.textoSuave)),
-                    if (s.resposta != null) ...[
-                      const SizedBox(height: 8),
-                      Text('Resposta do síndico: ${s.resposta}', style: const TextStyle(fontWeight: FontWeight.w600, fontStyle: FontStyle.italic)),
-                    ],
+                    if (s.resposta != null) ...[const SizedBox(height: 10), _RespostaSindico(s.resposta!)],
                   ]),
                 ),
               ]),
@@ -379,18 +428,19 @@ class SugestoesTela extends ConsumerWidget {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
+          scrollable: true,
           title: const Text('Nova sugestão'),
           content: SizedBox(
             width: 420,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Wrap(spacing: 8, children: [
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              GrupoChips(children: [
                 for (final x in ['Aplicativo', 'Lavanderia', 'Regras', 'Outro']) ChoiceChip(label: Text(x), selected: cat == x, onSelected: (_) => set(() => cat = x)),
               ]),
-              const SizedBox(height: 12),
-              TextField(controller: t, decoration: const InputDecoration(labelText: 'Título')),
+              const SizedBox(height: Medidas.espacoM),
+              TextField(controller: t, maxLength: 80, decoration: const InputDecoration(labelText: 'Título', counterText: '')),
               const SizedBox(height: 10),
-              TextField(controller: d, maxLines: 3, decoration: const InputDecoration(labelText: 'Descreva a ideia')),
-            ]),
+              TextField(controller: d, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(labelText: 'Descreva a ideia', counterText: '')),
+            ])),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
@@ -398,9 +448,10 @@ class SugestoesTela extends ConsumerWidget {
               rotulo: 'Enviar',
               expandir: false,
               onPressed: () async {
-                if (t.text.trim().isEmpty) return;
+                if (t.text.trim().isEmpty) throw const AppErro('TITULO', 'Escreva um título para a sugestão.');
                 await ref.read(lavanderonRepositoryProvider).criarSugestao(quem: ctx.quem, titulo: t.text.trim(), descricao: d.text.trim(), categoria: cat);
                 if (c.mounted) Navigator.pop(c);
+                return true;
               },
               sucesso: 'Sugestão enviada!',
             ),

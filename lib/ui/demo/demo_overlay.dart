@@ -8,6 +8,7 @@ import '../../app/router.dart';
 import '../dominio.dart';
 import '../estado.dart';
 import '../tema/tema.dart';
+import '../widgets/base.dart';
 import '../util/fmt.dart';
 import '../telas/morador/mais_telas.dart';
 
@@ -43,10 +44,16 @@ class _DemoOverlayState extends ConsumerState<DemoOverlay> {
 
   void _novoAviso(Aviso a) {
     final s = ref.read(sessaoProvider);
-    final apto = s.perfil == Perfil.tablet ? null : s.morador?.aptoId;
+    // No tablet e na área do síndico, o aviso de um morador não é de quem olha.
+    final apto = s.perfil == Perfil.morador ? s.morador?.aptoId : null;
     final relevante = apto != null && a.aptoId == apto;
     if (!relevante || !mounted) return;
-    setState(() => _alertas.insert(0, a));
+    setState(() {
+      // "Pronta em 5 min" não fica na tela depois de "está pronta".
+      _alertas
+        ..removeWhere((x) => a.categoria == CategoriaAviso.cronometro && x.rota == a.rota)
+        ..insert(0, a);
+    });
     Future.delayed(const Duration(seconds: 7), () {
       if (mounted) setState(() => _alertas.remove(a));
     });
@@ -109,10 +116,10 @@ class _DemoOverlayState extends ConsumerState<DemoOverlay> {
         ),
         if (aberto)
           Positioned(
-            right: mq.size.width < 500 ? 40 : 58,
+            right: 28,
             bottom: 16,
             top: 16 + mq.padding.top,
-            child: _PainelDemo(grande: grande, largura: (mq.size.width - (mq.size.width < 500 ? 52 : 70)).clamp(240.0, 360.0)),
+            child: _PainelDemo(grande: grande, largura: (mq.size.width - 40).clamp(240.0, 360.0)),
           ),
         // Aba vertical na borda direita: não cobre botões das telas.
         if (!modoNuvem)
@@ -122,35 +129,46 @@ class _DemoOverlayState extends ConsumerState<DemoOverlay> {
   }
 }
 
+/// Aba na borda direita. Cabe inteira na margem das telas (16 no celular, 20
+/// no tablet): não cobre campos nem cartões.
 class _BotaoDemo extends ConsumerWidget {
   const _BotaoDemo({required this.aberto});
   final bool aberto;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
-    // No celular a aba fica fina e translúcida para não esconder o conteúdo.
-    final celular = MediaQuery.sizeOf(context).width < 500;
-    const raio = BorderRadius.horizontal(left: Radius.circular(14));
-    return Opacity(
-      opacity: aberto || !celular ? 1 : 0.82,
-      child: Material(
-        color: aberto ? Cores.marca : const Color(0xFF14213D),
-        borderRadius: raio,
-        elevation: 6,
-        child: InkWell(
+    final agora = ref.horaDaTela();
+    final celular = MediaQuery.sizeOf(context).width < Medidas.breakTablet;
+    const raio = BorderRadius.horizontal(left: Radius.circular(8));
+    return MediaQuery.withNoTextScaling(
+      // `container`: sem ele o leitor de tela juntava o botão e os avisos de
+      // cima em um botão só, do tamanho da tela.
+      child: Semantics(
+        container: true,
+        button: true,
+        label: aberto ? 'Fechar o painel de demonstração' : 'Abrir o painel de demonstração',
+        onTap: () => ref.read(painelDemoProvider.notifier).alternar(),
+        excludeSemantics: true,
+        child: Material(
+          color: aberto ? Cores.marca : Cores.texto,
           borderRadius: raio,
-          onTap: () => ref.read(painelDemoProvider.notifier).alternar(),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: celular ? 4 : 8, vertical: celular ? 10 : 14),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(aberto ? Icons.close_rounded : Icons.slideshow_rounded, color: Colors.white, size: celular ? 16 : 20),
-              const SizedBox(height: 6),
-              RotatedBox(
-                quarterTurns: 3,
-                child: Text(celular ? 'DEMO' : 'DEMO · ${Fmt.hora(agora)}',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1, fontSize: celular ? 11 : 14)),
+          child: InkWell(
+            borderRadius: raio,
+            onTap: () => ref.read(painelDemoProvider.notifier).alternar(),
+            child: SizedBox(
+              width: celular ? 15 : 19,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(aberto ? Icons.close_rounded : Icons.slideshow_rounded, color: Colors.white, size: celular ? 12 : 15),
+                  const SizedBox(height: 6),
+                  RotatedBox(
+                    quarterTurns: 3,
+                    child: Text(celular ? 'DEMO' : 'DEMO · ${Fmt.hora(agora)}',
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1, height: 1, fontSize: celular ? 10 : 12)),
+                  ),
+                ]),
               ),
-            ]),
+            ),
           ),
         ),
       ),
@@ -168,7 +186,15 @@ class _PainelDemo extends ConsumerWidget {
     final router = ref.read(routerProvider);
     switch (p) {
       case Perfil.morador:
-        router.go('/entrar');
+        final m = ref.read(sessaoProvider).morador;
+        if (m == null) {
+          // Vindo da plataforma ou do síndico, ninguém entrou como morador.
+          _sairSemTrocarCondominio(ref);
+          router.go('/entrar');
+        } else {
+          s.entrarMorador(m);
+          router.go('/m/inicio');
+        }
       case Perfil.tablet:
         s.modoTablet();
         router.go('/tablet');
@@ -176,6 +202,14 @@ class _PainelDemo extends ConsumerWidget {
         s.entrarSindico('Roberto (síndico)');
         router.go('/sindico/painel');
     }
+  }
+
+  /// `sair()` sempre volta ao condomínio de exemplo; aqui a pessoa só quer ver
+  /// o condomínio aberto com outros olhos.
+  void _sairSemTrocarCondominio(WidgetRef ref) {
+    final condo = ref.read(condoAbertoProvider);
+    ref.read(sessaoProvider.notifier).sair();
+    ref.read(condoAbertoProvider.notifier).abrir(condo);
   }
 
   Future<void> _entrarComo(WidgetRef ref, String apto, String nome) async {
@@ -187,9 +221,14 @@ class _PainelDemo extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.read(lavanderonRepositoryProvider);
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     final modo = ref.watch(modoTelaProvider);
-    final perfil = ref.watch(sessaoProvider).perfil;
+    final sessao = ref.watch(sessaoProvider);
+    final perfil = sessao.perfil;
+    final plataforma = sessao.membro?.plataforma ?? false;
+    final condo = ref.watch(condominioProvider).value;
+    // As pessoas e o roteiro abaixo só existem no condomínio de exemplo.
+    final vision = ref.watch(condoAbertoProvider) == 'vision';
     final t = Theme.of(context).textTheme;
 
     Widget secao(String s) => Padding(
@@ -208,7 +247,7 @@ class _PainelDemo extends ConsumerWidget {
       child: ListView(padding: const EdgeInsets.all(20), children: [
         Row(children: [
           const Icon(Icons.slideshow_rounded, color: Cores.marca),
-          const SizedBox(width: 8),
+          const SizedBox(width: Medidas.espacoP),
           Expanded(child: Text('Painel de demonstração', style: t.titleMedium)),
         ]),
         const SizedBox(height: 4),
@@ -224,16 +263,18 @@ class _PainelDemo extends ConsumerWidget {
         const SizedBox(height: 6),
         const Text('Avance o tempo para ver o cronômetro tocar, o prazo de retirada e a liberação de quem não apareceu.', style: TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
         secao('Ver como'),
-        Wrap(spacing: 8, runSpacing: 8, children: [
+        GrupoChips(children: [
           ChoiceChip(label: const Text('Morador'), selected: perfil == Perfil.morador, onSelected: (_) => _ir(ref, Perfil.morador)),
           ChoiceChip(label: const Text('Tablet'), selected: perfil == Perfil.tablet, onSelected: (_) => _ir(ref, Perfil.tablet)),
-          ChoiceChip(label: const Text('Síndico'), selected: perfil == Perfil.sindico, onSelected: (_) => _ir(ref, Perfil.sindico)),
+          ChoiceChip(label: const Text('Síndico'), selected: perfil == Perfil.sindico && !plataforma, onSelected: (_) => _ir(ref, Perfil.sindico)),
         ]),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final (a, n) in [('302', 'Maria'), ('410', 'Carlos'), ('105', 'Ana')])
-            ActionChip(avatar: const Icon(Icons.person_rounded, size: 18), label: Text('$n · $a'), onPressed: () => _entrarComo(ref, a, n)),
-        ]),
+        if (vision) ...[
+          const SizedBox(height: 10),
+          GrupoChips(children: [
+            for (final (a, n) in [('302', 'Maria'), ('410', 'Carlos'), ('105', 'Ana')])
+              ActionChip(avatar: const Icon(Icons.person_rounded, size: 18), label: Text('$n · $a'), onPressed: () => _entrarComo(ref, a, n)),
+          ]),
+        ],
         if (grande) ...[
           secao('Tamanho da tela'),
           SegmentedButton<ModoTela>(
@@ -247,8 +288,8 @@ class _PainelDemo extends ConsumerWidget {
             onSelectionChanged: (s) => ref.read(modoTelaProvider.notifier).definir(s.first),
           ),
         ],
-        secao('Roteiro sugerido'),
-        for (final (i, passo) in const [
+        if (vision) secao('Roteiro sugerido'),
+        if (vision) for (final (i, passo) in const [
           'Entre como Maria (302): veja o painel ao vivo e a reserva das 19:00 na Lavadora 4.',
           'A Lavadora 4 está livre: toque em "Começar agora" sem esperar as 19:00, escolha o programa e veja o cronômetro.',
           'Avance +5 min, abra a Lavadora 3 (prazo do dono acabou às 18:44) e registre que retirou a roupa e deixou no balcão.',
@@ -269,11 +310,11 @@ class _PainelDemo extends ConsumerWidget {
         OutlinedButton.icon(
           onPressed: () {
             repo.restaurar();
-            ref.read(sessaoProvider.notifier).sair();
+            _sairSemTrocarCondominio(ref);
             ref.read(routerProvider).go('/entrar');
           },
           icon: const Icon(Icons.restart_alt_rounded),
-          label: const Text('Restaurar dados iniciais'),
+          label: Text(condo == null ? 'Restaurar dados iniciais' : 'Restaurar dados do ${condo.nomeCurto}'),
         ),
       ]),
     );
@@ -292,7 +333,7 @@ class _AlertaDestaque extends StatelessWidget {
       duration: const Duration(milliseconds: 350),
       curve: Curves.easeOutBack,
       builder: (_, v, child) => Transform.translate(offset: Offset(0, -40 * (1 - v)), child: Opacity(opacity: v.clamp(0, 1), child: child)),
-      child: Container(
+      child: Semantics(container: true, liveRegion: true, child: Container(
         constraints: const BoxConstraints(maxWidth: 520),
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -304,16 +345,16 @@ class _AlertaDestaque extends StatelessWidget {
         ),
         child: Row(children: [
           Container(width: 42, height: 42, decoration: BoxDecoration(color: Cores.fundoDe(cor), shape: BoxShape.circle), child: Icon(ic, color: cor)),
-          const SizedBox(width: 12),
+          const SizedBox(width: Medidas.espacoM),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(aviso.titulo, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
-              Text(aviso.corpo, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Cores.textoSuave, fontSize: 13.5)),
+              Text(aviso.corpoSemTitulo, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Cores.textoSuave, fontSize: 13.5)),
             ]),
           ),
-          IconButton(onPressed: onFechar, icon: const Icon(Icons.close_rounded, size: 20)),
+          IconButton(onPressed: onFechar, icon: const Icon(Icons.close_rounded, size: 20, semanticLabel: 'Fechar aviso')),
         ]),
-      ),
+      )),
     );
   }
 }

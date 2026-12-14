@@ -7,15 +7,13 @@ import 'package:crypto/crypto.dart';
 import '../../domain/models/codec.dart';
 import '../../domain/models/models.dart';
 import 'estado_demo.dart';
+import 'versao_regras.dart';
+
+export 'versao_regras.dart';
 
 /// Versão do formato da foto. Mudou o formato → sobe o número; fotos de
 /// versão diferente são ignoradas (o app reprocessa a fila).
 const versaoFoto = 1;
-
-/// Versão das regras do motor. Suba quando uma mudança no código fizer as
-/// mesmas ações darem resultados diferentes: fotos e caches de outra versão
-/// são descartados (seção 7.4).
-const versaoRegras = 2;
 
 /// Estado completo do condomínio em tipos simples (JSON), na ordem em que
 /// está na memória. Fica de fora só o que é de cada aparelho (quem está
@@ -34,6 +32,7 @@ Mapa estadoParaMapa(EstadoDemo e) => {
       'config': e.config.toMap(),
       'ultimoTick': dtMs(e.ultimoTick),
       'contador': e.contadorIds,
+      'vigentes': e.regras,
       'maquinas': [for (final m in e.maquinas.values) maquinaParaMapa(m)],
       'reservas': [for (final r in e.reservas.values) reservaParaMapa(r)],
       'ocorrencias': [for (final o in e.ocorrencias) ocorrenciaParaMapa(o)],
@@ -90,6 +89,7 @@ void estadoDeMapa(EstadoDemo e, Map m) {
   e.config = configDeMapa(m['config']);
   e.ultimoTick = dtLerObrig(m['ultimoTick']);
   e.contadorIds = (m['contador'] as num?)?.toInt() ?? 0;
+  e.regras = (m['vigentes'] as num?)?.toInt() ?? versaoRegras;
   for (final x in lista('maquinas', maquinaDeMapa)) {
     e.maquinas[x.id] = x;
   }

@@ -14,6 +14,16 @@ Future<Morador?> mostrarIdentificacaoTablet(BuildContext context) => showDialog<
       builder: (_) => const Dialog(insetPadding: EdgeInsets.all(24), child: _Identificacao()),
     );
 
+/// Apartamento suspenso: só quem se identificou vê, e sem dizer o motivo.
+Future<void> avisarFaleComSindico(BuildContext context) => showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Fale com o síndico'),
+        content: const SizedBox(width: 420, child: Text('No momento não dá para usar ou reservar máquinas por este apartamento. O síndico explica e resolve com você.')),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Entendi'))],
+      ),
+    );
+
 class _Identificacao extends ConsumerStatefulWidget {
   const _Identificacao();
   @override
@@ -102,10 +112,10 @@ class _IdentificacaoState extends ConsumerState<_Identificacao> {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 720),
       child: Padding(
-        padding: const EdgeInsets.all(28),
+        padding: EdgeInsets.all(Medidas.baixa(context) ? Medidas.espaco : Medidas.espacoG),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            if (passo > 1) IconButton(onPressed: voltar, icon: const Icon(Icons.arrow_back_rounded)),
+            if (passo > 1) IconButton(tooltip: 'Voltar', onPressed: voltar, icon: const Icon(Icons.arrow_back_rounded)),
             Expanded(
               child: Text(switch (atual) {
                 'bloco' => 'Qual o seu bloco?',
@@ -114,33 +124,22 @@ class _IdentificacaoState extends ConsumerState<_Identificacao> {
                 _ => 'Apartamento $rotuloApto: seu primeiro nome',
               }, style: t.headlineSmall),
             ),
-            IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
+            IconButton(tooltip: 'Fechar', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
           ]),
           const SizedBox(height: 6),
-          Text('Passo $passo de ${passos.length} · nada fica salvo neste tablet', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 22),
+          TextoPartes('Passo $passo de ${passos.length} · nada fica salvo neste tablet', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+          const SizedBox(height: Medidas.espaco),
+          // Só as opções rolam: o título e o "voltar" ficam sempre à vista,
+          // mesmo com o teclado aberto.
+          Flexible(child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (atual == 'bloco')
-            GridView.count(
-              shrinkWrap: true,
-              crossAxisCount: 4,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 1.8,
-              children: [
-                for (final b in blocos) _Tecla(texto: b, sub: 'bloco', onTap: () => setState(() => _bloco = b)),
-              ],
-            ),
+            _Teclas(largura: 170, altura: 84, children: [
+              for (final b in blocos) _Tecla(texto: b, sub: 'bloco', onTap: () => setState(() => _bloco = b)),
+            ]),
           if (atual == 'andar')
-            GridView.count(
-              shrinkWrap: true,
-              crossAxisCount: 3,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 2.2,
-              children: [
-                for (final a in andares) _Tecla(texto: '$aº', sub: 'andar', onTap: () => setState(() => _andar = a)),
-              ],
-            ),
+            _Teclas(largura: 230, altura: 92, children: [
+              for (final a in andares) _Tecla(texto: '$aº', sub: 'andar', onTap: () => setState(() => _andar = a)),
+            ]),
           if (atual == 'apto') ...[
             if (!porAndar && noAndar.length > 20) ...[
               TextField(
@@ -148,27 +147,19 @@ class _IdentificacaoState extends ConsumerState<_Identificacao> {
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Buscar'),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: Medidas.espacoM),
             ],
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 420),
-              child: GridView.count(
-                shrinkWrap: true,
-                crossAxisCount: 5,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 1.6,
-                children: [
-                  for (final ap in listaApto)
-                    _Tecla(
-                      texto: ap.rotulo,
-                      sub: !ap.existe ? 'não existe' : (ap.ativo ? null : 'suspenso'),
-                      habilitado: ap.existe,
-                      onTap: () => setState(() => _apto = ap.id),
-                    ),
-                ],
-              ),
-            ),
+            _Teclas(largura: 136, altura: 72, children: [
+              for (final ap in listaApto)
+                _Tecla(
+                  texto: ap.rotulo,
+                  // Suspenso aparece igual aos outros: o tablet fica na
+                  // parede, à vista dos vizinhos.
+                  sub: ap.existe ? null : 'não existe',
+                  habilitado: ap.existe,
+                  onTap: () => setState(() => _apto = ap.id),
+                ),
+            ]),
           ],
           if (atual == 'nome') ...[
             TextField(
@@ -179,24 +170,44 @@ class _IdentificacaoState extends ConsumerState<_Identificacao> {
               onSubmitted: (_) => _entrar(),
               decoration: InputDecoration(hintText: 'Ex.: Maria', errorText: _erro),
             ),
-            const SizedBox(height: 18),
-            SizedBox(
-              height: 60,
-              child: FilledButton.icon(
+            const SizedBox(height: Medidas.espaco),
+            FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60)),
                 onPressed: _ocupado ? null : _entrar,
                 icon: _ocupado ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Icon(Icons.login_rounded),
                 label: const Text('Continuar', style: TextStyle(fontSize: 18)),
-              ),
             ),
             if (ref.watch(condominioProvider).value?.demonstracao ?? false) ...[
               const SizedBox(height: 10),
               const Text('Demonstração: 302 Maria · 410 Carlos · 105 Ana', textAlign: TextAlign.center, style: TextStyle(color: Cores.textoFraco, fontWeight: FontWeight.w700)),
             ],
           ],
+          ]))),
         ]),
       ),
     );
   }
+}
+
+/// Grade de teclas grandes, com a altura contada pela letra do aparelho.
+class _Teclas extends StatelessWidget {
+  const _Teclas({required this.largura, required this.altura, required this.children});
+
+  /// Maior largura de cada tecla.
+  final double largura, altura;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => GridView(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: largura,
+          mainAxisExtent: altura * (MediaQuery.textScalerOf(context).scale(10) / 10).clamp(1, 2),
+          mainAxisSpacing: Medidas.espacoM,
+          crossAxisSpacing: Medidas.espacoM,
+        ),
+        children: children,
+      );
 }
 
 class _Tecla extends StatelessWidget {
@@ -210,12 +221,12 @@ class _Tecla extends StatelessWidget {
         opacity: habilitado ? 1 : 0.35,
         child: CartaoBase(
           onTap: habilitado ? onTap : null,
-          raio: 16,
+          raio: Medidas.raioMedio,
           padding: EdgeInsets.zero,
           child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text(texto, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-              if (sub != null) Text(sub!, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: sub == 'suspenso' ? Cores.problema : Cores.textoSuave)),
+              if (sub != null) Text(sub!, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Cores.textoSuave)),
             ]),
           ),
         ),

@@ -52,26 +52,65 @@ service cloud.firestore {
     function papelValido(p) { return p in ['sindico', 'subsindico', 'zelador', 'conselho']; }
 
     // Permissão que cada tipo de ação exige ('' = ação de morador).
-    // Espelho de Permissoes.exigidaPara (lib/domain/models/permissoes.dart).
+    // Espelho de Permissoes.exigidaPara (lib/domain/models/permissoes.dart);
+    // test/permissoes_regras_test.dart compara os dois. Tipo fora da lista só
+    // a plataforma grava: ação nova esquecida aqui fica barrada.
     function exigida(tipo) {
       return {
         'atualizarConfig': 'regras.editar',
         'publicarNoticia': 'comunicados.publicar', 'editarNoticia': 'comunicados.publicar',
         'fixarNoticia': 'comunicados.publicar', 'apagarNoticia': 'comunicados.publicar',
+        'responderSugestao': 'comunicados.publicar',
         'fecharLavanderia': 'lavanderia.abrirFechar', 'reabrirLavanderia': 'lavanderia.abrirFechar',
+        'programarFechamento': 'lavanderia.abrirFechar', 'cancelarFechamento': 'lavanderia.abrirFechar',
+        'adicionarMaquina': 'estrutura.editar', 'renomearMaquina': 'estrutura.editar',
+        'desativarMaquina': 'estrutura.editar', 'reativarMaquina': 'estrutura.editar',
         'bloquearMaquina': 'maquinas.operar', 'liberarMaquina': 'maquinas.operar',
         'colocarManutencao': 'maquinas.operar', 'voltarCirculacao': 'maquinas.operar',
-        'atualizarOcorrencia': 'ocorrencias.resolver', 'enviarAvisoConduta': 'conduta.avisar',
+        'atualizarOcorrencia': 'ocorrencias.resolver', 'darBaixaRoupa': 'ocorrencias.resolver',
+        'enviarAvisoConduta': 'conduta.avisar',
         'definirAptoAtivo': 'apartamentos.suspender', 'cancelarReservaAdmin': 'reservas.gerenciar',
         'cadastrarMorador': 'moradores.gerenciar', 'editarMorador': 'moradores.gerenciar',
         'removerMorador': 'moradores.gerenciar', 'importarMoradores': 'moradores.gerenciar',
-        'aprovarPedido': 'moradores.gerenciar', 'recusarPedido': 'moradores.gerenciar'
-      }.get(tipo, '');
+        'aprovarPedido': 'moradores.gerenciar', 'recusarPedido': 'moradores.gerenciar',
+        // Ações de morador.
+        'pedirAcesso': '', 'reservar': '', 'reservarCombo': '', 'usarAgora': '',
+        'confirmarUso': '', 'ajustarCronometro': '', 'finalizar': '', 'cancelar': '',
+        'trocarMaquina': '', 'maquinaOcupada': '', 'relatarProblemaMaquina': '',
+        'relatarProblemaLavanderia': '', 'roupaNaMaquina': '', 'minhaRoupaFoiRetirada': '',
+        'roupaRecolhida': '', 'marcarAvisoLido': '', 'marcarAvisosLidos': '',
+        'marcarNoticiaLida': '', 'criarSugestao': '', 'votarSugestao': '',
+        'responderAvisoConduta': ''
+      }.get(tipo, 'acao.desconhecida');
     }
-    function acaoPermitida(c, tipo) {
+    function acaoPermitida(c, tipo, dados) {
+      // Uma consulta só ao mapa (há limite de expressões por pedido).
+      let permissao = exigida(tipo);
       return (tipo == 'inicializar' || tipo.matches('plataforma[.].*')) ? adminDe(c)
-           : exigida(tipo) == '' ? vinculado(c)
-           : (pode(c, exigida(tipo)) || adminDe(c));
+           : permissao == '' ? (vinculado(c) && dadosDeMorador(dados) &&
+               // "pelo síndico" passa por cima da suspensão: só a equipe.
+               (dados.get('origem', '') != 'sindico' || membro(c) || adminDe(c)))
+           : (pode(c, permissao) || adminDe(c));
+    }
+    // Todo aparelho baixa a fila inteira: um morador não pode encher a fila
+    // de texto. Os textos do app são bem menores que estes limites.
+    function curto(dados, campo, max) {
+      let v = dados.get(campo, null);
+      return v == null || (v is string && v.size() <= max);
+    }
+    function dadosDeMorador(dados) {
+      return dados.keys().hasOnly(['quem', 'reservaId', 'maquinaId', 'novaMaquinaId', 'destinoMaquinaId',
+          'lavadoraId', 'secadoraId', 'roupaId', 'id', 'ids', 'apto', 'nome', 'obs', 'inicio', 'inicioLavagem',
+          'tipo', 'origem', 'duracaoMin', 'programa', 'duracaoLavagemMin', 'programaLavagem',
+          'duracaoSecagemMin', 'programaSecagem', 'deltaMin', 'categoria', 'impedeUso', 'urgente', 'descricao',
+          'retirei', 'local', 'localTexto', 'forcarAntecipada', 'ondeEncontrou', 'comentario', 'titulo', 'texto',
+          'regras']) &&
+        dados.get('regras', 0) is int &&
+        curto(dados, 'descricao', 2000) && curto(dados, 'comentario', 2000) && curto(dados, 'texto', 2000) &&
+        curto(dados, 'titulo', 200) && curto(dados, 'categoria', 100) && curto(dados, 'obs', 300) &&
+        curto(dados, 'localTexto', 200) && curto(dados, 'nome', 80) && curto(dados, 'apto', 40) &&
+        curto(dados, 'quem', 80) && curto(dados, 'id', 80) && curto(dados, 'programa', 80) &&
+        (dados.get('ids', null) == null || (dados.ids is list && dados.ids.size() <= 1000));
     }
     // Id do documento da ação: o número com 9 dígitos ("000000012").
     function idDaAcao(seq) {
@@ -113,12 +152,19 @@ service cloud.firestore {
           (request.resource.data.tipo == 'inicializar') == (request.resource.data.seq == 1) &&
           getAfter(/databases/$(database)/documents/nuvem/$(c)).data.epoca == epoca &&
           getAfter(/databases/$(database)/documents/nuvem/$(c)).data.seq == request.resource.data.seq &&
-          acaoPermitida(c, request.resource.data.tipo);
+          request.resource.data.dados is map &&
+          request.resource.data.cliente is string && request.resource.data.cliente.size() <= 40 &&
+          acaoPermitida(c, request.resource.data.tipo, request.resource.data.dados);
       }
       // Fotos do estado (a cada 100 ações): só a equipe grava, nunca altera.
       match /epocas/{epoca}/fotos/{seq} {
         allow read: if vinculado(c);
-        allow create: if membro(c) || adminDe(c);
+        // Uma foto de uma ação que ainda não existe faria os aparelhos
+        // pularem as próximas ações.
+        allow create: if (membro(c) || adminDe(c)) &&
+          request.resource.data.seq is int &&
+          seq.matches(idDaAcao(request.resource.data.seq) + '(-r[0-9]+)?') &&
+          request.resource.data.seq <= get(/databases/$(database)/documents/nuvem/$(c)).data.seq;
         match /partes/{parte} {
           allow read: if vinculado(c);
           allow create: if membro(c) || adminDe(c);

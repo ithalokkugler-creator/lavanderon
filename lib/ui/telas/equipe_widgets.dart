@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/texto.dart' show qtd;
 import '../dominio.dart';
 import '../tema/tema.dart';
 import '../util/fmt.dart';
 import '../widgets/base.dart';
+import '../widgets/formulario.dart';
 import 'plataforma/plataforma_shell.dart' show copiar;
 
 /// Equipe de um condomínio (membros e convites). Usada na ficha da
@@ -37,7 +39,7 @@ class PainelEquipe extends ConsumerWidget {
               label: const Text('Convidar'),
             ),
           ]),
-          const SizedBox(height: 8),
+          const SizedBox(height: Medidas.espacoP),
           if (membros.isEmpty)
             const EstadoVazio(icone: Icons.group_off_rounded, titulo: 'Ninguém na equipe ainda', texto: 'Convide o síndico: ele cria a senha pelo link.')
           else
@@ -52,19 +54,22 @@ class PainelEquipe extends ConsumerWidget {
                   Text(m.nome, style: TextStyle(fontWeight: FontWeight.w800, color: m.ativo ? Cores.texto : Cores.textoFraco)),
                   Selo(cor: m.ativo ? Cores.marca : Cores.indisponivel, texto: m.ativo ? m.papelLegivel : 'Desligado'),
                 ]),
-                subtitle: Text('${m.email} · ${m.permissoes.length} permissões'),
+                subtitle: TextoPartes('${m.email} · ${qtd(m.permissoes.length, 'permissão', 'permissões')}'),
                 trailing: por?.uid == m.uid
                     ? const Text('Você', style: TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700))
                     : PopupMenuButton<String>(
                         tooltip: 'Opções',
                         onSelected: (v) async {
                           try {
+                            // Quem cancela não mudou nada: sai sem mensagem.
                             if (v == 'permissoes') {
                               final novas = await escolherPermissoes(context, titulo: 'Permissões de ${m.nome}', iniciais: m.permissoes, podeDar: _concede);
-                              if (novas != null) await plataforma.atualizarMembro(condoId, m.uid, permissoes: novas, por: por);
+                              if (novas == null) return;
+                              await plataforma.atualizarMembro(condoId, m.uid, permissoes: novas, por: por);
                             } else if (v == 'desligar') {
                               final ok = await confirmar(context, titulo: 'Desligar ${m.nome}?', texto: 'A pessoa perde o acesso à área do síndico na hora. Dá para religar depois.', sim: 'Desligar', perigo: true);
-                              if (ok) await plataforma.atualizarMembro(condoId, m.uid, ativo: false, por: por);
+                              if (!ok) return;
+                              await plataforma.atualizarMembro(condoId, m.uid, ativo: false, por: por);
                             } else if (v == 'religar') {
                               await plataforma.atualizarMembro(condoId, m.uid, ativo: true, por: por);
                             }
@@ -82,7 +87,7 @@ class PainelEquipe extends ConsumerWidget {
         ]),
       ),
       if (convites.isNotEmpty) ...[
-        const SizedBox(height: 14),
+        const SizedBox(height: Medidas.espacoM),
         CartaoBase(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('Convites', style: Theme.of(context).textTheme.titleMedium),
@@ -92,8 +97,8 @@ class PainelEquipe extends ConsumerWidget {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(v.pendente(agora) ? Icons.mark_email_unread_rounded : Icons.mark_email_read_rounded, color: v.pendente(agora) ? Cores.reservada : Cores.textoFraco),
-                title: Text('${v.nome} · ${rotuloPapel(v.papel)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: Text('${v.email} · ${v.situacao(agora)}${v.pendente(agora) ? ' até ${Fmt.dataCurta(v.expiraEm)}' : ''} · por ${v.criadoPor}'),
+                title: TextoPartes('${v.nome} · ${rotuloPapel(v.papel)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: TextoPartes('${v.email} · ${v.situacao(agora)}${v.pendente(agora) ? ' até ${Fmt.dataCurta(v.expiraEm)}' : ''} · por ${v.criadoPor}'),
                 trailing: v.pendente(agora)
                     ? Wrap(spacing: 2, children: [
                         IconButton(
@@ -134,75 +139,63 @@ class PainelEquipe extends ConsumerWidget {
     final nome = TextEditingController(), email = TextEditingController();
     var papel = por == null || por!.plataforma ? 'sindico' : 'zelador';
     var permissoes = Permissoes.pacote(papel).intersection(_concede);
-    final convite = await showDialog<NovoConvite>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: const Text('Convidar para a equipe'),
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                TextField(controller: nome, decoration: const InputDecoration(labelText: 'Nome')),
-                const SizedBox(height: 10),
-                TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-mail')),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: papel,
-                  decoration: const InputDecoration(labelText: 'Papel'),
-                  items: [for (final p in papeisEquipe) DropdownMenuItem(value: p, child: Text(rotuloPapel(p)))],
-                  onChanged: (v) => set(() {
-                    papel = v ?? papel;
-                    permissoes = Permissoes.pacote(papel).intersection(_concede);
-                  }),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final novas = await escolherPermissoes(c, titulo: 'Permissões', iniciais: permissoes, podeDar: _concede);
-                    if (novas != null) set(() => permissoes = novas);
-                  },
-                  icon: const Icon(Icons.tune_rounded, size: 18),
-                  label: Text('${permissoes.length} permissões (mudar)'),
-                ),
-              ]),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, NovoConvite(email: email.text, nome: nome.text, papel: papel, escolhidas: permissoes)),
-              child: const Text('Criar convite'),
-            ),
-          ],
+    // O convite é criado com a janela aberta: e-mail errado ou já convidado
+    // explica na hora, sem perder o que foi digitado.
+    final link = await abrirFormulario<String>(
+      context,
+      titulo: 'Convidar para a equipe',
+      salvar: 'Criar convite',
+      largura: 420,
+      campos: (c, set) => [
+        TextField(controller: nome, decoration: const InputDecoration(labelText: 'Nome')),
+        const SizedBox(height: 10),
+        TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-mail')),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<String>(
+          isExpanded: true,
+          initialValue: papel,
+          decoration: const InputDecoration(labelText: 'Papel'),
+          items: [for (final p in papeisEquipe) DropdownMenuItem(value: p, child: Text(rotuloPapel(p)))],
+          onChanged: (v) => set(() {
+            papel = v ?? papel;
+            permissoes = Permissoes.pacote(papel).intersection(_concede);
+          }),
         ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () async {
+            final novas = await escolherPermissoes(c, titulo: 'Permissões', iniciais: permissoes, podeDar: _concede);
+            if (novas != null && c.mounted) set(() => permissoes = novas);
+          },
+          icon: const Icon(Icons.tune_rounded, size: 18),
+          label: Text('${qtd(permissoes.length, 'permissão', 'permissões')} (mudar)'),
+        ),
+      ],
+      aoSalvar: () {
+        if (nome.text.trim().isEmpty) throw const AppErro('NOME', 'Escreva o nome da pessoa.');
+        return ref.read(plataformaRepositoryProvider)!.convidar(condoId, NovoConvite(email: email.text, nome: nome.text, papel: papel, escolhidas: permissoes), por: por);
+      },
+    );
+    if (link == null || !context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        scrollable: true,
+        title: const Text('Convite criado'),
+        content: SizedBox(
+          width: 440,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Mande este link para ${nome.text.trim()}. Vale por 7 dias.'),
+            const SizedBox(height: 10),
+            SelectableText(link, style: const TextStyle(fontWeight: FontWeight.w700, color: Cores.marca)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Fechar')),
+          FilledButton.icon(onPressed: () => copiar(c, link, 'Link copiado.'), icon: const Icon(Icons.copy_rounded), label: const Text('Copiar link')),
+        ],
       ),
     );
-    if (convite == null || !context.mounted) return;
-    try {
-      final link = await ref.read(plataformaRepositoryProvider)!.convidar(condoId, convite, por: por);
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('Convite criado'),
-          content: SizedBox(
-            width: 440,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Mande este link para ${convite.nome}. Vale por 7 dias.'),
-              const SizedBox(height: 10),
-              SelectableText(link, style: const TextStyle(fontWeight: FontWeight.w700, color: Cores.marca)),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Fechar')),
-            FilledButton.icon(onPressed: () => copiar(c, link, 'Link copiado.'), icon: const Icon(Icons.copy_rounded), label: const Text('Copiar link')),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (context.mounted) mostrarErro(context, e);
-    }
   }
 }
 

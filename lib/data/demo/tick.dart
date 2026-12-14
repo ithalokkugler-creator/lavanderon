@@ -1,14 +1,17 @@
 import '../../core/formatos.dart';
+import '../../core/texto.dart';
 import '../../domain/models/models.dart';
 import 'derivacao.dart';
 import 'estado_demo.dart';
+import 'regras_problemas.dart';
 
 /// Rotina de cada minuto simulado (seção 10.5 / `tick` do plano).
 /// É idempotente: cada notificação usa uma marca em `EstadoDemo.flags`.
 class Tick {
-  Tick(this.e, this.d);
+  Tick(this.e, this.d, this.problemas);
   final EstadoDemo e;
   final Derivacao d;
+  final RegrasProblemas problemas;
 
   /// Roda a rotina para o instante [agora] (já fixado em `e.agoraForcado`).
   /// Devolve `true` se algo mudou.
@@ -33,6 +36,14 @@ class Tick {
         );
         mudou = true;
       }
+      // Manutenção que passou da previsão: as reservas que contavam com a
+      // volta da máquina são movidas (ou pedem ação).
+      if (e.manutencaoVencida(m) &&
+          uma('manut:${m.id}:${m.indisponivelAte!.millisecondsSinceEpoch}')) {
+        problemas.tratarReservasAfetadas(m.id, null,
+            causa: 'continua em manutenção');
+        mudou = true;
+      }
     }
     // "Ocupada (uso não registrado)" expira.
     final expiradas = e.ocupadaAte.entries
@@ -43,9 +54,15 @@ class Tick {
       e.ocupadaAte.remove(k);
       mudou = true;
     }
-    // Fechamentos agendados com fim.
+    // Fechamentos: os marcados começam (as telas precisam saber) e os que
+    // têm fim terminam sozinhos.
     for (var i = 0; i < e.fechamentos.length; i++) {
       final f = e.fechamentos[i];
+      if (f.ativo &&
+          !agora.isBefore(f.inicio) &&
+          agora.difference(f.inicio) < const Duration(minutes: 1)) {
+        mudou = true;
+      }
       if (f.ativo && f.fim != null && !agora.isBefore(f.fim!)) {
         e.fechamentos[i] = f.copyWith(ativo: false);
         mudou = true;
@@ -63,7 +80,7 @@ class Tick {
             e.avisar(
               r.aptoId,
               'Sua reserva começa em 15 min',
-              '${r.maquinaNome} às ${hora(r.inicio)}. Você pode confirmar o uso a partir das ${hora(r.inicio.subtract(Duration(minutes: e.config.checkinAntesMin)))}.',
+              '${r.maquinaNome} às ${hora(r.inicio)}. Você pode confirmar o uso a partir das ${hora(r.inicio.subtract(Duration(minutes: e.confirmarAntesMin(e.vale(3)))))}.',
               CategoriaAviso.reserva,
               rota: '/reserva/${r.id}',
             );
@@ -104,14 +121,16 @@ class Tick {
         case StatusReserva.emUso:
           final c = r.cronometro;
           if (c != null) {
-            if (agora.isBefore(c.terminaEm) &&
+            // Um ciclo mais curto que o aviso já nasce "quase pronto".
+            if ((c.duracaoMin > e.config.avisoAntesMin || !e.vale(3)) &&
+                agora.isBefore(c.terminaEm) &&
                 !agora.isBefore(
                     c.terminaEm.subtract(Duration(minutes: e.config.avisoAntesMin))) &&
                 uma('cron5:${r.id}')) {
               e.avisar(
                 r.aptoId,
                 'Sua roupa fica pronta em ${e.config.avisoAntesMin} min',
-                'Sua roupa na ${r.maquinaNome} fica pronta em ${e.config.avisoAntesMin} minutos.',
+                'Sua roupa na ${r.maquinaNome} fica pronta em ${qtd(e.config.avisoAntesMin, 'minuto')}.',
                 CategoriaAviso.cronometro,
                 rota: '/reserva/${r.id}',
               );
@@ -138,7 +157,10 @@ class Tick {
             }
           }
           // Fim do horário: em uso vira concluída (a roupa pode continuar lá).
-          if (!agora.isBefore(r.fim)) {
+          // Confirmando às 19:00:25, o ciclo de 60 min passa uns segundos das
+          // 20:00: espera ele acabar, senão ninguém é avisado da roupa.
+          if (!agora.isBefore(r.fim) &&
+              (c == null || c.terminou(agora) || !e.vale(3))) {
             e.salvarReserva(r.copyWith(
               status: StatusReserva.concluida,
               historico: [
@@ -183,7 +205,7 @@ class Tick {
         e.avisar(
           ag.aptoId,
           'Sua roupa está esperando há ${e.config.prazoRetiradaMin} min',
-          'Sua roupa está pronta há ${e.config.prazoRetiradaMin} minutos na $nome. Agora outro morador pode retirá-la e deixá-la no balcão.',
+          'Sua roupa está pronta há ${qtd(e.config.prazoRetiradaMin, 'minuto')} na $nome. Agora outro morador pode retirá-la e deixá-la no balcão.',
           CategoriaAviso.roupa,
           rota: r != null ? '/reserva/${r.id}' : null,
         );

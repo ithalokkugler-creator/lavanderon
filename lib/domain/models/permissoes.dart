@@ -90,23 +90,63 @@ abstract final class Permissoes {
         _ => const {},
       };
 
+  /// O que [exigidaPara] devolve para um tipo de ação que não está na lista:
+  /// nenhuma pessoa da equipe tem, só a plataforma passa. Assim uma ação nova
+  /// esquecida aqui (ou no `firestore.rules`) fica barrada, e não liberada.
+  static const desconhecida = 'acao.desconhecida';
+
+  /// Ações da fila que qualquer aparelho do condomínio pode gravar.
+  static const acoesDeMorador = {
+    'pedirAcesso',
+    'reservar',
+    'reservarCombo',
+    'usarAgora',
+    'confirmarUso',
+    'ajustarCronometro',
+    'finalizar',
+    'cancelar',
+    'trocarMaquina',
+    'maquinaOcupada',
+    'relatarProblemaMaquina',
+    'relatarProblemaLavanderia',
+    'roupaNaMaquina',
+    'minhaRoupaFoiRetirada',
+    'roupaRecolhida',
+    'marcarAvisoLido',
+    'marcarAvisosLidos',
+    'marcarNoticiaLida',
+    'criarSugestao',
+    'votarSugestao',
+    'responderAvisoConduta',
+  };
+
   /// Permissão exigida por cada tipo de ação da fila ('' = ação de
   /// morador, liberada para qualquer aparelho do condomínio). Igual à
-  /// função `exigida` do `firestore.rules`.
+  /// função `exigida` do `firestore.rules` (um teste compara).
   static String exigidaPara(String tipoAcao) => switch (tipoAcao) {
         'atualizarConfig' => regrasEditar,
         'publicarNoticia' ||
         'editarNoticia' ||
         'fixarNoticia' ||
-        'apagarNoticia' =>
+        'apagarNoticia' ||
+        'responderSugestao' =>
           comunicadosPublicar,
-        'fecharLavanderia' || 'reabrirLavanderia' => lavanderiaAbrirFechar,
+        'fecharLavanderia' ||
+        'reabrirLavanderia' ||
+        'programarFechamento' ||
+        'cancelarFechamento' =>
+          lavanderiaAbrirFechar,
+        'adicionarMaquina' ||
+        'renomearMaquina' ||
+        'desativarMaquina' ||
+        'reativarMaquina' =>
+          estruturaEditar,
         'bloquearMaquina' ||
         'liberarMaquina' ||
         'colocarManutencao' ||
         'voltarCirculacao' =>
           maquinasOperar,
-        'atualizarOcorrencia' => ocorrenciasResolver,
+        'atualizarOcorrencia' || 'darBaixaRoupa' => ocorrenciasResolver,
         'enviarAvisoConduta' => condutaAvisar,
         'definirAptoAtivo' => apartamentosSuspender,
         'cancelarReservaAdmin' => reservasGerenciar,
@@ -117,7 +157,7 @@ abstract final class Permissoes {
         'aprovarPedido' ||
         'recusarPedido' =>
           moradoresGerenciar,
-        _ => '',
+        _ => acoesDeMorador.contains(tipoAcao) ? '' : desconhecida,
       };
 }
 
@@ -145,7 +185,7 @@ String rotuloPermissao(String p) => switch (p) {
       Permissoes.condutaAvisar => 'Avisar sobre conduta',
       Permissoes.apartamentosSuspender => 'Suspender apartamentos',
       Permissoes.moradoresGerenciar => 'Cadastrar moradores',
-      Permissoes.comunicadosPublicar => 'Publicar comunicados',
+      Permissoes.comunicadosPublicar => 'Publicar comunicados e responder sugestões',
       Permissoes.lavanderiaAbrirFechar => 'Abrir e fechar a lavanderia',
       Permissoes.regrasEditar => 'Mudar as regras',
       Permissoes.estatisticasVer => 'Ver estatísticas',

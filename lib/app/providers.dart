@@ -5,9 +5,11 @@ import '../domain/lavanderon_repository.dart';
 import '../domain/models/models.dart';
 import '../domain/plataforma_repository.dart';
 import 'equipe.dart';
+import 'sessao_guardada.dart';
 
 export 'equipe.dart';
 export 'plataforma_providers.dart';
+export 'sessao_guardada.dart';
 
 /// Área da Plataforma (dono e suporte da CicloCerto). Na demonstração, em
 /// memória, com 3 condomínios de exemplo; na versão nuvem é `null` até a
@@ -40,6 +42,20 @@ final lavanderonRepositoryProvider = Provider<LavanderonRepository>((ref) {
 final agoraProvider = StreamProvider<DateTime>(
     (ref) => ref.watch(lavanderonRepositoryProvider).agora());
 
+/// Muda quando o minuto vira.
+final minutoProvider = Provider<int>(
+    (ref) => ref.watch(agoraProvider.select((a) => (a.value?.millisecondsSinceEpoch ?? 0) ~/ 60000)));
+
+extension HoraDaTela on WidgetRef {
+  /// A hora de agora para uma tela: ela só é refeita quando o minuto vira. O
+  /// relógio de segundo em segundo ([agoraProvider]) fica para quem mostra
+  /// cronômetro, senão a tela inteira seria refeita a cada segundo à toa.
+  DateTime horaDaTela() {
+    watch(minutoProvider);
+    return read(agoraProvider).value ?? read(lavanderonRepositoryProvider).agoraAtual;
+  }
+}
+
 final maquinasProvider = StreamProvider<List<Maquina>>(
     (ref) => ref.watch(lavanderonRepositoryProvider).maquinas());
 
@@ -51,6 +67,25 @@ final roupasRetiradasProvider = StreamProvider<List<RoupaRetirada>>(
 
 final fechamentoProvider = StreamProvider<Fechamento?>(
     (ref) => ref.watch(lavanderonRepositoryProvider).fechamentoAtivo());
+
+/// Fechamentos marcados que ainda não começaram, em ordem.
+final fechamentosProgramadosProvider = StreamProvider<List<Fechamento>>(
+    (ref) => ref.watch(lavanderonRepositoryProvider).fechamentosProgramados());
+
+/// Avisos de conduta enviados a um apartamento, do mais novo para o antigo.
+final avisosCondutaProvider = StreamProvider.family<List<Ocorrencia>, String>(
+    (ref, aptoId) =>
+        ref.watch(lavanderonRepositoryProvider).avisosConduta(aptoId));
+
+/// Os dados na tela estão em dia? (faixa no alto das telas)
+final conexaoProvider = StreamProvider<EstadoConexao>(
+    (ref) => ref.watch(lavanderonRepositoryProvider).conexao());
+
+/// Aviso geral e contatos publicados pela CicloCerto para todos os
+/// condomínios. Vale para qualquer aparelho, ao contrário de
+/// `configPlataformaProvider`, que é da Área da Plataforma.
+final geralPlataformaProvider = StreamProvider<ConfigPlataforma>(
+    (ref) => ref.watch(lavanderonRepositoryProvider).geralPlataforma());
 
 final condominioProvider = StreamProvider<InfoCondominio>(
     (ref) => ref.watch(lavanderonRepositoryProvider).condominio());
@@ -109,7 +144,11 @@ class Sessao {
     this.adminNome,
     this.moradorTablet,
     this.membro,
+    this.pinTablet,
   });
+
+  /// PIN para sair do modo tablet (`null` = sem PIN).
+  final PinTablet? pinTablet;
 
   /// Pessoa da equipe logada com e-mail e senha (versão nuvem). Na
   /// demonstração o síndico entra pelo botão e fica `null`.
@@ -149,6 +188,7 @@ class Sessao {
     Object? adminNome = _naoMuda,
     Object? moradorTablet = _naoMuda,
     Object? membro = _naoMuda,
+    Object? pinTablet = _naoMuda,
   }) =>
       Sessao(
         perfil: perfil ?? this.perfil,
@@ -160,35 +200,78 @@ class Sessao {
             ? this.moradorTablet
             : moradorTablet as Morador?,
         membro: identical(membro, _naoMuda) ? this.membro : membro as MembroEquipe?,
+        pinTablet: identical(pinTablet, _naoMuda)
+            ? this.pinTablet
+            : pinTablet as PinTablet?,
       );
 }
 
 const Object _naoMuda = Object();
 
+/// Explicação mostrada na tela de entrada (ex.: o cadastro foi removido).
+class AvisoEntradaNotifier extends Notifier<String?> {
+  @override
+  String? build() => ref.read(inicioSessaoProvider).aviso;
+  void definir(String? texto) => state = texto;
+}
+
+final avisoEntradaProvider =
+    NotifierProvider<AvisoEntradaNotifier, String?>(AvisoEntradaNotifier.new);
+
 class SessaoNotifier extends Notifier<Sessao> {
   @override
   Sessao build() {
+    // O síndico removeu o morador com o app aberto: volta para a entrada.
+    ref.listen(moradoresProvider, (_, v) {
+      final eu = state.morador;
+      final lista = v.value;
+      if (eu == null || lista == null || state.perfil != Perfil.morador) return;
+      if (!lista.any((m) => m.id == eu.id && m.ativo)) {
+        sair(aviso: avisoMoradorRemovido);
+      }
+    });
     final m = ref.read(membroInicialProvider);
-    return m == null
-        ? const Sessao()
-        : Sessao(perfil: Perfil.sindico, adminNome: m.nome, membro: m);
+    if (m != null) {
+      return Sessao(perfil: Perfil.sindico, adminNome: m.nome, membro: m);
+    }
+    final inicio = ref.read(inicioSessaoProvider);
+    if (inicio.tablet) {
+      return Sessao(perfil: Perfil.tablet, pinTablet: inicio.pin);
+    }
+    return Sessao(morador: inicio.morador);
   }
 
-  void entrarMorador(Morador m) =>
-      state = state.copyWith(perfil: Perfil.morador, morador: m);
+  void entrarMorador(Morador m) {
+    state = state.copyWith(perfil: Perfil.morador, morador: m, pinTablet: null);
+    ref.read(memoriaSessaoProvider)?.guardarMorador(m);
+    ref.read(avisoEntradaProvider.notifier).definir(null);
+  }
 
   /// Sai de tudo e volta para a tela de entrada do morador (na
-  /// demonstração, também volta ao condomínio de sempre).
-  void sair() {
+  /// demonstração, também volta ao condomínio de sempre). O aparelho esquece
+  /// quem estava nele. [aviso] explica a saída que a pessoa não pediu.
+  void sair({String? aviso}) {
+    if (ref.read(memoriaSessaoProvider) != null) MemoriaSessao.apagar();
+    ref.read(avisoEntradaProvider.notifier).definir(aviso);
     ref.invalidate(condoAbertoProvider);
     state = const Sessao();
   }
 
-  void entrarSindico(String nome, {MembroEquipe? membro}) => state =
-      state.copyWith(perfil: Perfil.sindico, adminNome: nome, membro: membro);
+  void entrarSindico(String nome, {MembroEquipe? membro}) =>
+      state = state.copyWith(
+          perfil: Perfil.sindico,
+          adminNome: nome,
+          membro: membro,
+          moradorTablet: null,
+          pinTablet: null);
 
-  void modoTablet() =>
-      state = state.copyWith(perfil: Perfil.tablet, moradorTablet: null);
+  /// [pin]: pedido para sair do modo tablet (`null` = só confirmar).
+  void modoTablet({PinTablet? pin}) {
+    state = state.copyWith(
+        perfil: Perfil.tablet, moradorTablet: null, pinTablet: pin);
+    ref.read(memoriaSessaoProvider)?.guardarTablet(pin);
+    ref.read(avisoEntradaProvider.notifier).definir(null);
+  }
 
   void identificarNoTablet(Morador m) =>
       state = state.copyWith(perfil: Perfil.tablet, moradorTablet: m);

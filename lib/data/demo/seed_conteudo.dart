@@ -1,4 +1,5 @@
 import '../../core/formatos.dart';
+import '../../core/texto.dart';
 import '../../domain/models/models.dart';
 
 /// Tutoriais gerais (plano, seção 6.13). Conteúdo prático e independente de
@@ -331,6 +332,14 @@ const List<Tutorial> tutoriaisVision = [
   ),
 ];
 
+/// O sábado da dedetização de exemplo, "19/12": sempre o próximo depois do
+/// dia da demonstração, para "no sábado" nunca parecer hoje.
+String sabadoDaDedetizacao(DateTime agora) {
+  final faltam = (DateTime.saturday - agora.weekday) % 7;
+  final d = agora.add(Duration(days: faltam == 0 ? 7 : faltam));
+  return '${'${d.day}'.padLeft(2, '0')}/${'${d.month}'.padLeft(2, '0')}';
+}
+
 /// Notícias iniciais. Datas relativas a [agora].
 List<Noticia> noticiasVision(DateTime agora) {
   DateTime atras(int dias, int h, int m) {
@@ -338,13 +347,14 @@ List<Noticia> noticiasVision(DateTime agora) {
     return dataComo(d, d.year, d.month, d.day, h, m);
   }
 
+  final sabado = sabadoDaDedetizacao(agora);
   return [
     Noticia(
       id: 'n1',
-      titulo: 'Dedetização no sábado, 08:00–12:00',
+      titulo: 'Dedetização no sábado, $sabado',
       resumo:
-          'A lavanderia fica fechada para a dedetização das áreas comuns no sábado, das 08:00 às 12:00.',
-      corpo: 'No próximo sábado, das 08:00 às 12:00, será feita a dedetização das áreas comuns do condomínio, incluindo a lavanderia.\n\n'
+          'A lavanderia fica fechada para a dedetização das áreas comuns no sábado, $sabado, das 08:00 às 12:00.',
+      corpo: 'No sábado, $sabado, das 08:00 às 12:00, será feita a dedetização das áreas comuns do condomínio, incluindo a lavanderia.\n\n'
           '## O que muda\n\n'
           '- A lavanderia ficará fechada nesse período.\n'
           '- Reservas que caírem no horário serão canceladas sem penalidade.\n'
@@ -356,7 +366,7 @@ List<Noticia> noticiasVision(DateTime agora) {
       publicadaEm: atras(1, 10, 0),
       fixada: true,
       autor: 'Síndico',
-      leituras: 61,
+      leiturasAnonimas: 61,
     ),
     Noticia(
       id: 'n2',
@@ -384,7 +394,7 @@ List<Noticia> noticiasVision(DateTime agora) {
       prioridade: PrioridadeNoticia.importante,
       publicadaEm: atras(5, 9, 0),
       autor: 'Síndico',
-      leituras: 84,
+      leiturasAnonimas: 84,
     ),
     Noticia(
       id: 'n3',
@@ -397,7 +407,7 @@ List<Noticia> noticiasVision(DateTime agora) {
       prioridade: PrioridadeNoticia.importante,
       publicadaEm: atras(2, 15, 30),
       autor: 'Síndico',
-      leituras: 47,
+      leiturasAnonimas: 47,
     ),
     Noticia(
       id: 'n4',
@@ -410,7 +420,7 @@ List<Noticia> noticiasVision(DateTime agora) {
       prioridade: PrioridadeNoticia.informativo,
       publicadaEm: atras(8, 11, 0),
       autor: 'Zelador',
-      leituras: 38,
+      leiturasAnonimas: 38,
     ),
   ];
 }
@@ -430,12 +440,12 @@ Noticia noticiaBoasVindas({
     corpo: 'O CicloCerto é o novo sistema da lavanderia do $condominio. Funciona 24 horas por dia e foi feito para acabar com a fila e com o "quem estava usando a máquina?".\n\n'
         '## Como funciona\n\n'
         '- Entre com o seu apartamento e o seu primeiro nome. Sem cadastro? Toque em "pedir acesso ao síndico".\n'
-        '- Reserve horários de $h, até ${config.antecedenciaDias} dias à frente.\n'
-        '- Cada apartamento pode fazer ${config.lavagensDia} lavagens e ${config.secagensDia} secagens por dia.\n'
+        '- Reserve horários de $h, até ${qtd(config.antecedenciaDias, 'dia')} à frente.\n'
+        '- Cada apartamento pode fazer ${qtd(config.lavagensDia, 'lavagem', 'lavagens')} e ${qtd(config.secagensDia, 'secagem', 'secagens')} por dia.\n'
         '- Quem faz a reserva é o apartamento: qualquer morador pode confirmar ou cancelar.\n\n'
         '## No dia da reserva\n\n'
-        'Toque em Confirmar uso a partir de ${config.checkinAntesMin} minutos antes do horário. Informe o tempo que o visor da máquina mostra e o cronômetro avisa todos quando a máquina vai liberar.\n\n'
-        'Se você não confirmar até ${config.toleranciaMin} minutos depois do início, o horário é liberado para outros moradores.\n\n'
+        'Toque em Confirmar uso a partir de ${qtd(config.confirmarAntesMin, 'minuto')} antes do horário. Informe o tempo que o visor da máquina mostra e o cronômetro avisa todos quando a máquina vai liberar.\n\n'
+        'Se você não confirmar até ${qtd(config.toleranciaMin, 'minuto')} depois do início, o horário é liberado para outros moradores.\n\n'
         '## Algo deu errado?\n\n'
         '- Máquina ocupada no seu horário: toque em A máquina está ocupada e troque na hora.\n'
         '- Problema na máquina ou na lavanderia: use Relatar.\n\n'

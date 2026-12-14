@@ -47,16 +47,36 @@ abstract class LavanderonRepository {
   Stream<List<Apartamento>> apartamentos();
   Stream<List<Morador>> moradores();
   Stream<Fechamento?> fechamentoAtivo();
+
+  /// Fechamentos com data marcada que ainda não começaram, em ordem.
+  Stream<List<Fechamento>> fechamentosProgramados();
   Stream<ConfigRegras> config();
   Future<Estatisticas> estatisticas();
   Future<InfoRoupaMaquina> infoRoupaMaquina(String maquinaId);
 
   /// Máquinas livres do mesmo tipo naquele horário, as menos usadas primeiro.
+  /// Com [fim], precisam ficar livres até lá (reserva de mais de um horário);
+  /// sem ele, só o horário de [inicio]. [excetoReservaId] não conta como
+  /// ocupação (a reserva que vai mudar de lugar).
   Future<List<Maquina>> alternativas({
     required TipoMaquina tipo,
     required DateTime inicio,
+    DateTime? fim,
     String? excetoMaquinaId,
+    String? excetoReservaId,
   });
+
+  /// Avisos de conduta enviados a [aptoId], mais recentes primeiro, para o
+  /// morador ler e responder. Quem relatou (`relatorApto`/`relatorNome`) não
+  /// deve aparecer para ele.
+  Stream<List<Ocorrencia>> avisosConduta(String aptoId);
+
+  /// Situação dos dados na tela: em dia, sem conexão ou app desatualizado.
+  Stream<EstadoConexao> conexao();
+
+  /// O que a plataforma publica para todos os condomínios: aviso geral,
+  /// versão mínima e contato do suporte.
+  Stream<ConfigPlataforma> geralPlataforma();
 
   // ---------------------------------------------------------- Ações: morador
 
@@ -170,7 +190,12 @@ abstract class LavanderonRepository {
   });
   Future<void> roupaRecolhida(String roupaId, Morador quem);
   Future<void> marcarAvisoLido(String avisoId);
-  Future<void> marcarNoticiaLida(String id);
+
+  /// Vários avisos de uma vez (uma gravação só).
+  Future<void> marcarAvisosLidos(Iterable<String> avisoIds);
+
+  /// Cada morador conta uma leitura, por mais que abra de novo.
+  Future<void> marcarNoticiaLida(String id, Morador quem);
   Future<void> criarSugestao({
     required Morador quem,
     required String titulo,
@@ -180,7 +205,11 @@ abstract class LavanderonRepository {
 
   /// Alterna o voto do morador (um voto por morador).
   Future<void> votarSugestao(String id, Morador quem);
-  Future<void> responderAvisoConduta(String ocorrenciaId, String texto);
+
+  /// O apartamento avisado responde ao síndico. Com [quem], confere se o
+  /// aviso é mesmo do apartamento dele.
+  Future<void> responderAvisoConduta(String ocorrenciaId, String texto,
+      {Morador? quem});
 
   // ----------------------------------------------------------- Ações: síndico
 
@@ -189,6 +218,34 @@ abstract class LavanderonRepository {
   Future<void> colocarManutencao(
       String maquinaId, String motivo, DateTime? previsao);
   Future<void> voltarCirculacao(String maquinaId);
+
+  /// Quantas reservas futuras mudariam de lugar (ou precisariam de ação) se a
+  /// máquina parasse até [ate] (`null` = sem previsão de volta).
+  Future<int> impactoMaquina(String maquinaId, DateTime? ate);
+
+  /// Cadastra uma máquina nova no fim da lista do tipo. Sem [nomeCurto], sai
+  /// do nome ("Lavadora 7" → "Lav 7"); sem [cicloMin], vale o das outras.
+  Future<Maquina> adicionarMaquina({
+    required String nome,
+    required TipoMaquina tipo,
+    String? nomeCurto,
+    int? cicloMin,
+  });
+  Future<void> renomearMaquina(String maquinaId, String nome,
+      {String? nomeCurto});
+
+  /// Tira a máquina de uso sem prazo: some das telas do morador e as reservas
+  /// futuras são movidas ou pedem ação. Devolve quantas foram afetadas.
+  Future<int> desativarMaquina(String maquinaId);
+  Future<void> reativarMaquina(String maquinaId);
+
+  /// Baixa de roupa esquecida (entregue ao dono ou à portaria).
+  Future<void> darBaixaRoupa(String roupaId);
+
+  /// Muda o andamento de uma sugestão e escreve a resposta (vazia ou `null` =
+  /// sem resposta). O apartamento que sugeriu é avisado.
+  Future<void> responderSugestao(String id, StatusSugestao status,
+      {String? resposta});
   Future<void> atualizarOcorrencia(String id, StatusOcorrencia status,
       {String? resposta});
   Future<void> enviarAvisoConduta(String ocorrenciaId);
@@ -231,10 +288,24 @@ abstract class LavanderonRepository {
   /// Devolve quantas reservas foram canceladas (as em uso são mantidas, RN-16).
   Future<int> fecharLavanderia(String motivo, {DateTime? ate});
   Future<void> reabrirLavanderia();
+
+  /// Fecha com data marcada: as reservas que caem entre [inicio] e [fim] são
+  /// canceladas e o período fica bloqueado; o resto da agenda não muda.
+  /// Devolve quantas reservas foram canceladas.
+  Future<int> programarFechamento({
+    required String motivo,
+    required DateTime inicio,
+    required DateTime fim,
+  });
+
+  /// Desiste de um fechamento marcado. As reservas já canceladas não voltam;
+  /// quem perdeu o horário é avisado de que pode reservar de novo.
+  Future<void> cancelarFechamento(String fechamentoId);
   Future<void> cancelarReservaAdmin(String reservaId, String motivo);
 
-  /// Quantas reservas seriam canceladas por um fechamento até [ate].
-  Future<int> impactoFechamento(DateTime? ate);
+  /// Quantas reservas seriam canceladas por um fechamento de [de] (agora, se
+  /// `null`) até [ate] (`null` = sem fim).
+  Future<int> impactoFechamento(DateTime? ate, {DateTime? de});
 
   // ------------------------------------------------- Plataforma (CicloCerto)
   // Só o dono/suporte da plataforma (as regras do Firestore conferem).

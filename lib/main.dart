@@ -4,12 +4,13 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'app/app.dart';
 import 'app/app_nuvem.dart';
+import 'app/ligacao.dart';
 import 'local/app_local.dart';
 
 const ambiente = String.fromEnvironment('AMBIENTE', defaultValue: 'demo');
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  LigacaoCicloCerto();
   await initializeDateFormatting('pt_BR');
   runApp(switch (ambiente) {
     'demo' => const ProviderScope(child: LavanderonApp()),

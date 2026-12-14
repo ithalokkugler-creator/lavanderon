@@ -5,11 +5,14 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/texto.dart' show normalizarTexto, qtd;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
 import '../../widgets/base.dart';
+import '../../widgets/kpi.dart';
 import '../morador/conteudo_telas.dart';
+import 'sindico_exportar.dart';
 import 'sindico_shell.dart';
 
 // ───────────────────────── Apartamentos ─────────────────────────
@@ -34,7 +37,7 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
     final grade = CartaoBase(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Toque num apartamento para ver os moradores e ativar ou suspender o acesso.', style: TextStyle(color: Cores.textoSuave)),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         // Uma linha por andar (e por bloco), montada pela estrutura do
         // condomínio. Casas (sem andar) ficam numa linha só.
         SingleChildScrollView(
@@ -59,9 +62,9 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
                         borderRadius: BorderRadius.circular(8),
                         onTap: existe ? () => setState(() => _sel = id) : null,
                         child: Container(
-                          constraints: const BoxConstraints(minWidth: 44),
+                          constraints: const BoxConstraints(minWidth: Medidas.alvo),
                           padding: const EdgeInsets.symmetric(horizontal: 4),
-                          height: 34,
+                          height: MediaQuery.sizeOf(context).width < Medidas.breakTablet ? Medidas.alvo : 36,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
                             color: !existe ? const Color(0xFFF1F3F7) : Cores.fundoDe(cor),
@@ -76,9 +79,9 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
               ]),
           ]),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         const Wrap(spacing: 14, children: [
-          _Ponto(Cores.livre, 'Ativo (paga)'),
+          _Ponto(Cores.livre, 'Ativo'),
           _Ponto(Cores.problema, 'Suspenso'),
           _Ponto(Cores.textoFraco, 'Número não existe'),
         ]),
@@ -89,23 +92,25 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
         ? const CartaoBase(child: EstadoVazio(icone: Icons.touch_app_rounded, titulo: 'Selecione um apartamento'))
         : CartaoBase(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
+              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: Medidas.espacoP, runSpacing: 4, children: [
                 Text('Apartamento ${sel.rotulo}', style: Theme.of(context).textTheme.titleLarge),
-                const Spacer(),
                 Selo(cor: sel.ativo ? Cores.livre : Cores.problema, texto: sel.ativo ? 'Ativo' : 'Suspenso', forte: true),
               ]),
-              Text([if (sel.bloco != null) 'Bloco ${sel.bloco}', if (sel.andar > 0) '${sel.andar}º andar'].join(' · '), style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 14),
+              TextoPartes([if (sel.bloco != null) 'Bloco ${sel.bloco}', if (sel.andar > 0) '${sel.andar}º andar'].join(' · '), style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+              const SizedBox(height: Medidas.espacoM),
               const Text('Moradores', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 6),
               for (final m in moradores.where((m) => m.aptoId == sel.id)) LinhaInfo(Icons.person_rounded, m.nome),
               if (!moradores.any((m) => m.aptoId == sel.id)) const Text('Nenhum morador cadastrado.', style: TextStyle(color: Cores.textoSuave)),
-              const SizedBox(height: 16),
+              const SizedBox(height: Medidas.espaco),
               BotaoAcao(
                 rotulo: sel.ativo ? 'Suspender (não pagou)' : 'Ativar (pagou a mensalidade)',
                 icone: sel.ativo ? Icons.block_rounded : Icons.check_circle_rounded,
                 cor: sel.ativo ? Cores.problema : Cores.livre,
-                onPressed: () => repo.definirAptoAtivo(sel.id, !sel.ativo),
+                onPressed: () async {
+                  await repo.definirAptoAtivo(sel.id, !sel.ativo);
+                  return true;
+                },
                 sucesso: sel.ativo ? 'Ap ${sel.rotulo} suspenso.' : 'Ap ${sel.rotulo} ativado.',
               ),
             ]),
@@ -113,13 +118,18 @@ class _ApartamentosState extends ConsumerState<ApartamentosSindicoTela> {
 
     return PaginaSindico(
       titulo: 'Apartamentos',
-      subtitulo: '${existentes.length} apartamentos · $ativos ativos · ${existentes.length - ativos} suspensos · ${moradores.length} moradores',
+      subtitulo: [
+        qtd(existentes.length, 'apartamento'),
+        qtd(ativos, 'ativo'),
+        qtd(existentes.length - ativos, 'suspenso'),
+        qtd(moradores.length, 'morador', 'moradores'),
+      ].join(' · '),
       filhos: [
         LayoutBuilder(builder: (context, c) {
           if (c.maxWidth >= 1150) {
-            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: grade), const SizedBox(width: 18), SizedBox(width: 340, child: detalhe)]);
+            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: grade), const SizedBox(width: Medidas.espaco), SizedBox(width: 340, child: detalhe)]);
           }
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [grade, const SizedBox(height: 14), detalhe]);
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [grade, const SizedBox(height: Medidas.espacoM), detalhe]);
         }),
       ],
     );
@@ -161,7 +171,7 @@ class ComunicadosSindicoTela extends ConsumerWidget {
   const ComunicadosSindicoTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     final todas = ref.watch(noticiasProvider).value ?? const <Noticia>[];
     // Fixados primeiro, depois os mais recentes.
     final lista = [...todas]..sort((a, b) {
@@ -181,43 +191,46 @@ class ComunicadosSindicoTela extends ConsumerWidget {
     return PaginaSindico(
       titulo: 'Comunicados',
       subtitulo: 'Aparecem na aba Notícias dos moradores',
-      fab: FloatingActionButton.extended(onPressed: () => _formulario(context, ref), icon: const Icon(Icons.edit_rounded), label: const Text('Novo comunicado')),
+      acoes: [FilledButton.icon(onPressed: () => _formulario(context, ref), icon: const Icon(Icons.edit_rounded), label: const Text('Novo comunicado'))],
       filhos: [
         if (lista.isEmpty) const EstadoVazio(icone: Icons.campaign_rounded, titulo: 'Nenhum comunicado', texto: 'Toque em "Novo comunicado" para avisar os moradores.'),
         for (final n in lista)
           Padding(
-            padding: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               CartaoNoticia(noticia: n, agora: agora, onTap: () => _formulario(context, ref, existente: n)),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-                child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Text(
-                    '${n.leituras} leituras${n.editadaEm != null ? ' · editado ${Fmt.relativo(n.editadaEm!, agora)}' : ''}',
-                    style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w800, fontSize: 12.5),
-                  ),
-                  const SizedBox(width: 6),
-                  TextButton.icon(onPressed: () => _formulario(context, ref, existente: n), icon: const Icon(Icons.edit_rounded, size: 18), label: const Text('Editar')),
-                  TextButton.icon(
-                    onPressed: () => acao(() => repo.fixarNoticia(n.id, !n.fixada), n.fixada ? 'Comunicado solto do topo.' : 'Comunicado fixado no topo.'),
-                    icon: Icon(n.fixada ? Icons.push_pin_outlined : Icons.push_pin_rounded, size: 18),
-                    label: Text(n.fixada ? 'Desafixar' : 'Fixar no topo'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _formulario(context, ref, copiaDe: n),
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('Duplicar'),
-                  ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: Cores.problema),
-                    onPressed: () async {
+                child: Builder(builder: (context) {
+                  // No celular, sem ícones: as quatro ações cabem numa linha.
+                  final celular = MediaQuery.sizeOf(context).width < Medidas.breakTablet;
+                  Widget botao(IconData icone, String rotulo, VoidCallback onTap, {Color? cor}) {
+                    final estilo = TextButton.styleFrom(foregroundColor: cor, padding: EdgeInsets.symmetric(horizontal: celular ? 8 : 12));
+                    return celular
+                        ? TextButton(style: estilo, onPressed: onTap, child: Text(rotulo))
+                        : TextButton.icon(style: estilo, onPressed: onTap, icon: Icon(icone, size: 18), label: Text(rotulo));
+                  }
+
+                  final leituras = Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Medidas.espacoP),
+                    child: Text(
+                      '${qtd(n.leituras, 'leitura')}${n.editadaEm != null ? ' · editado ${Fmt.relativo(n.editadaEm!, agora)}' : ''}',
+                      style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w800, fontSize: 12.5),
+                    ),
+                  );
+                  final acoes = Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    if (!celular) leituras,
+                    botao(Icons.edit_rounded, 'Editar', () => _formulario(context, ref, existente: n)),
+                    botao(n.fixada ? Icons.push_pin_outlined : Icons.push_pin_rounded, n.fixada ? 'Desafixar' : 'Fixar no topo',
+                        () => acao(() => repo.fixarNoticia(n.id, !n.fixada), n.fixada ? 'Comunicado solto do topo.' : 'Comunicado fixado no topo.')),
+                    botao(Icons.copy_rounded, 'Duplicar', () => _formulario(context, ref, copiaDe: n)),
+                    botao(Icons.delete_outline_rounded, 'Apagar', cor: Cores.problema, () async {
                       final ok = await confirmar(context, titulo: 'Apagar comunicado?', texto: '"${n.titulo}" some da aba Notícias de todos os moradores. Não dá para desfazer.', sim: 'Apagar', perigo: true);
                       if (ok) await acao(() => repo.apagarNoticia(n.id), 'Comunicado apagado.');
-                    },
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: const Text('Apagar'),
-                  ),
-                ]),
+                    }),
+                  ]);
+                  return celular ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [leituras, acoes]) : acoes;
+                }),
               ),
             ]),
           ),
@@ -238,18 +251,19 @@ class ComunicadosSindicoTela extends ConsumerWidget {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
+          scrollable: true,
           title: Text(editando ? 'Editar comunicado' : 'Novo comunicado'),
           content: SizedBox(
             width: 620,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Wrap(spacing: 8, runSpacing: 8, children: [
+                GrupoChips(children: [
                   for (final p in PrioridadeNoticia.values)
                     ChoiceChip(label: Text(visualPrioridade(p).$3), selected: prio == p, onSelected: (_) => set(() => prio = p)),
                   FilterChip(label: const Text('Fixar no topo'), selected: fixar, onSelected: (v) => set(() => fixar = v)),
                 ]),
-                const SizedBox(height: 14),
-                TextField(controller: titulo, decoration: const InputDecoration(labelText: 'Título')),
+                const SizedBox(height: Medidas.espacoM),
+                TextField(controller: titulo, maxLength: 120, decoration: const InputDecoration(labelText: 'Título', counterText: '')),
                 const SizedBox(height: 10),
                 TextField(
                   controller: corpo,
@@ -285,6 +299,7 @@ class ComunicadosSindicoTela extends ConsumerWidget {
                   await repo.publicarNoticia(titulo: titulo.text.trim(), corpo: corpo.text.trim(), prioridade: prio, fixada: fixar);
                 }
                 if (c.mounted) Navigator.pop(c);
+                return true;
               },
               sucesso: editando ? 'Comunicado atualizado.' : 'Comunicado publicado.',
             ),
@@ -305,11 +320,14 @@ class EstatisticasSindicoTela extends ConsumerWidget {
     return PaginaSindico(
       titulo: 'Estatísticas',
       subtitulo: 'Últimos 30 dias',
-      acoes: [OutlinedButton.icon(onPressed: () => mostrarSucesso(context, 'No sistema real, gera um CSV para a prestação de contas.'), icon: const Icon(Icons.download_rounded), label: const Text('Exportar CSV'))],
+      acoes: [
+        if (ref.watch(sessaoProvider).pode(Permissoes.dadosExportar))
+          OutlinedButton.icon(onPressed: () => exportarReservas(context), icon: const Icon(Icons.download_rounded), label: const Text('Exportar CSV')),
+      ],
       filhos: [
         est.when(
           loading: () => const Padding(padding: EdgeInsets.all(60), child: Center(child: CircularProgressIndicator())),
-          error: (e, _) => Text('$e'),
+          error: (e, _) => ErroAmigavel(erro: e, titulo: 'Não deu para calcular as estatísticas', onTentar: () => ref.invalidate(estatisticasProvider)),
           data: (e) => _Conteudo(e),
         ),
       ],
@@ -324,18 +342,27 @@ class _Conteudo extends StatelessWidget {
   Widget build(BuildContext context) {
     final total = e.reservas30d.fold<int>(0, (s, x) => s + x.$2);
     final abertas = e.ocorrenciasAbertas.values.fold<int>(0, (s, x) => s + x);
+    final comparecimento = e.taxaComparecimento30d;
+    // A maior barra ocupa a linha toda e as outras são proporcionais a ela.
+    final maisUsa = e.topAptos.fold<int>(1, (m, x) => math.max(m, x.$2));
+    String porcento(double? v) => v == null ? '—' : '${(v * 100).round()}%';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      LinhaResponsiva(filhos: [
+      GradeKpis([
         Kpi(valor: '$total', rotulo: 'reservas em 30 dias', icone: Icons.event_rounded, cor: Cores.marca),
-        Kpi(valor: '${(e.taxaComparecimento30d * 100).round()}%', rotulo: 'comparecimento (meta 80%)', icone: Icons.verified_rounded, cor: e.taxaComparecimento30d >= 0.8 ? Cores.livre : Cores.reservada),
-        Kpi(valor: '${(e.ocupacaoHoje * 100).round()}%', rotulo: 'ocupação hoje', icone: Icons.donut_large_rounded, cor: Cores.agua),
-        Kpi(valor: '$abertas', rotulo: 'ocorrências abertas', icone: Icons.assignment_late_rounded, cor: Cores.problema),
+        Kpi(
+          valor: porcento(comparecimento),
+          rotulo: comparecimento == null ? 'comparecimento (sem usos ainda)' : 'comparecimento',
+          icone: Icons.verified_rounded,
+          cor: comparecimento == null || comparecimento >= 0.8 ? Cores.livre : Cores.reservada,
+        ),
+        Kpi(valor: porcento(e.ocupacaoHoje), rotulo: 'dos horários de hoje ocupados', icone: Icons.donut_large_rounded, cor: Cores.aguaEscura),
+        Kpi(valor: '$abertas', rotulo: abertas == 1 ? 'ocorrência aberta' : 'ocorrências abertas', icone: Icons.assignment_late_rounded, cor: Cores.problema),
       ]),
-      const SizedBox(height: 18),
+      const SizedBox(height: Medidas.espaco),
       CartaoBase(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Reservas por dia', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 16),
+          const SizedBox(height: Medidas.espaco),
           SizedBox(
             height: 220,
             child: BarChart(BarChartData(
@@ -373,20 +400,21 @@ class _Conteudo extends StatelessWidget {
           ),
         ]),
       ),
-      const SizedBox(height: 18),
+      const SizedBox(height: Medidas.espaco),
       LayoutBuilder(builder: (context, c) {
         final mapa = _MapaCalor(e.mapaCalor);
         final uso = _UsoMaquinas(e.usoPorMaquina30d);
         return c.maxWidth >= 1000
-            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: mapa), const SizedBox(width: 18), Expanded(flex: 2, child: uso)])
-            : Column(children: [mapa, const SizedBox(height: 18), uso]);
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: mapa), const SizedBox(width: Medidas.espaco), Expanded(flex: 2, child: uso)])
+            : Column(children: [mapa, const SizedBox(height: Medidas.espaco), uso]);
       }),
-      const SizedBox(height: 18),
+      const SizedBox(height: Medidas.espaco),
       CartaoBase(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Apartamentos que mais usam', style: Theme.of(context).textTheme.titleMedium),
           const Text('Reservas em 30 dias', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
           const SizedBox(height: 10),
+          if (e.topAptos.isEmpty) const Text('Ninguém reservou nos últimos 30 dias.', style: TextStyle(fontWeight: FontWeight.w600)),
           for (final (i, (apto, n, ns)) in e.topAptos.take(8).indexed)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
@@ -396,16 +424,20 @@ class _Conteudo extends StatelessWidget {
                 Expanded(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(99),
-                    child: LinearProgressIndicator(minHeight: 10, value: n / math.max(1, e.topAptos.first.$2), color: Cores.marca, backgroundColor: Cores.fundo),
+                    child: LinearProgressIndicator(minHeight: 10, value: n / maisUsa, color: Cores.marca, backgroundColor: Cores.fundo),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Text.rich(
-                  TextSpan(children: [
-                    TextSpan(text: '$n', style: const TextStyle(fontWeight: FontWeight.w800)),
-                    if (ns > 0) TextSpan(text: ' · $ns ${ns == 1 ? 'falta' : 'faltas'}', style: const TextStyle(color: Cores.problema, fontWeight: FontWeight.w800)),
-                  ]),
-                  textAlign: TextAlign.right,
+                const SizedBox(width: Medidas.espacoP),
+                // Largura fixa: todas as barras têm o mesmo tamanho.
+                SizedBox(
+                  width: 92,
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: '$n', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      if (ns > 0) TextSpan(text: ' · ${qtd(ns, 'falta')}', style: const TextStyle(color: Cores.problema, fontWeight: FontWeight.w800)),
+                    ]),
+                    textAlign: TextAlign.right,
+                  ),
                 ),
               ]),
             ),
@@ -426,7 +458,7 @@ class _MapaCalor extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Quando a lavanderia lota', style: Theme.of(context).textTheme.titleMedium),
         const Text('Reservas por dia da semana e hora. Bom para escolher horário de manutenção.', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
-        const SizedBox(height: 14),
+        const SizedBox(height: Medidas.espacoM),
         LayoutBuilder(builder: (context, c) {
           final cel = ((c.maxWidth - 40) / 24).clamp(8.0, 30.0);
           return Column(children: [
@@ -435,7 +467,7 @@ class _MapaCalor extends StatelessWidget {
                 SizedBox(width: 40, child: Text(_dias[d], style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Cores.textoSuave))),
                 for (var h = 0; h < 24; h++)
                   Tooltip(
-                    message: '${_dias[d]} ${h.toString().padLeft(2, '0')}h: ${d < dados.length && h < dados[d].length ? dados[d][h] : 0} reservas',
+                    message: '${_dias[d]} ${h.toString().padLeft(2, '0')}h: ${qtd(d < dados.length && h < dados[d].length ? dados[d][h] : 0, 'reserva')}',
                     child: Container(
                       width: cel - 2,
                       height: 20,
@@ -464,13 +496,13 @@ class _UsoMaquinas extends StatelessWidget {
   final Map<String, int> uso;
   @override
   Widget build(BuildContext context) {
-    final lista = uso.entries.sortedBy((e) => e.key);
+    final lista = uso.entries;
     final max = lista.fold<int>(1, (m, e) => math.max(m, e.value));
     return CartaoBase(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Uso por máquina', style: Theme.of(context).textTheme.titleMedium),
         const Text('Equilíbrio de desgaste', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         for (final e in lista)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -550,7 +582,7 @@ class ConfigSindicoTela extends ConsumerWidget {
         travada: travada,
       );
     }
-    String vezes(int n) => n == 1 ? '1 vez' : '$n vezes';
+    String vezes(int n) => qtd(n, 'vez', 'vezes');
     String min(int n) => Fmt.minutos(n);
     String antes(int n) => n == 0 ? 'só no horário' : '${Fmt.minutos(n)} antes';
 
@@ -596,7 +628,7 @@ class ConfigSindicoTela extends ConsumerWidget {
           _Grupo('Tempo de cada reserva', Icons.hourglass_bottom_rounded, [
             numero('duracaoMaxMin', 'Tempo máximo por reserva', 'O ciclo mais longo que alguém pode reservar de uma vez. Uma reserva ocupa quantos horários o ciclo precisar.', c.duracaoMaxMin, min, 30, 360, (v) => c.copyWith(duracaoMaxMin: v), passo: 15),
             numero('slotMin', 'Duração de cada horário', 'Tamanho dos horários da grade (60 min = 1 horário por hora).', c.slotMin, min, 30, 120, (v) => c.copyWith(slotMin: v), passo: 30),
-            numero('antecedenciaDias', 'Antecedência máxima', 'Até quantos dias antes dá para reservar.', c.antecedenciaDias, (n) => n == 1 ? '1 dia' : '$n dias', 1, 30, (v) => c.copyWith(antecedenciaDias: v)),
+            numero('antecedenciaDias', 'Antecedência máxima', 'Até quantos dias antes dá para reservar.', c.antecedenciaDias, (n) => qtd(n, 'dia'), 1, 30, (v) => c.copyWith(antecedenciaDias: v)),
           ]),
           _Grupo('Confirmação de uso', Icons.task_alt_rounded, [
             numero('toleranciaMin', 'Tolerância para confirmar', 'Depois do início do horário. Sem confirmação nesse tempo, a reserva é perdida e a máquina liberada.', c.toleranciaMin, min, 5, 60, (v) => c.copyWith(toleranciaMin: v), passo: 5),
@@ -612,15 +644,15 @@ class ConfigSindicoTela extends ConsumerWidget {
             ('Bloqueada até', null, c.bloqueioNoturnoAte, () => hora(false), trava: null, travada: false),
           ]),
         ]),
-        const SizedBox(height: 16),
+        const SizedBox(height: Medidas.espaco),
         CartaoBase(
           cor: Cores.fundoDe(Cores.agua),
           child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(Icons.info_outline_rounded, color: Cores.pronta),
-            SizedBox(width: 12),
+            SizedBox(width: Medidas.espacoM),
             Expanded(
               child: Text(
-                'Regras fixas: a lavanderia funciona 24 h; advertências e suspensões nunca são automáticas (o morador só recebe o aviso "o síndico foi informado" quando a dedução é confiável); reservas afetadas por problemas são realocadas automaticamente.',
+                'Regras fixas: dá para reservar em qualquer hora do dia; advertências e suspensões nunca são automáticas (o morador só recebe o aviso "o síndico foi informado" quando a dedução é confiável); reservas afetadas por problemas são realocadas automaticamente.',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
@@ -644,7 +676,7 @@ class _Grupo extends StatelessWidget {
           const SizedBox(height: 6),
           for (final (rotulo, ajuda, valor, editar, trava: trava, travada: travada) in itens)
             InkWell(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(Medidas.raioPequeno),
               onTap: editar,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -665,7 +697,7 @@ class _Grupo extends StatelessWidget {
                         ),
                     ]),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: Medidas.espacoP),
                   OutlinedButton.icon(
                     onPressed: editar,
                     style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
@@ -686,14 +718,15 @@ Future<int?> _pedirNumero(BuildContext context,
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, set) => AlertDialog(
+        scrollable: true,
         title: Text(titulo),
         content: SizedBox(
           width: 380,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (ajuda != null) ...[Text(ajuda, style: const TextStyle(color: Cores.textoSuave)), const SizedBox(height: 16)],
+            if (ajuda != null) ...[Text(ajuda, style: const TextStyle(color: Cores.textoSuave)), const SizedBox(height: Medidas.espaco)],
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               IconButton.filledTonal(iconSize: 28, onPressed: v > min ? () => set(() => v = (v - passo).clamp(min, max)) : null, icon: const Icon(Icons.remove)),
-              SizedBox(width: 150, child: Text(fmt(v), textAlign: TextAlign.center, style: Theme.of(c).textTheme.headlineSmall)),
+              Flexible(child: SizedBox(width: 150, child: Text(fmt(v), textAlign: TextAlign.center, style: Theme.of(c).textTheme.headlineSmall))),
               IconButton.filledTonal(iconSize: 28, onPressed: v < max ? () => set(() => v = (v + passo).clamp(min, max)) : null, icon: const Icon(Icons.add)),
             ]),
           ]),
@@ -710,22 +743,47 @@ Future<int?> _pedirNumero(BuildContext context,
 /// Lista de ciclos (nome + minutos), com adicionar e remover.
 Future<List<Programa>?> _editarCiclos(BuildContext context, TipoMaquina t, List<Programa> atuais, int maxMin) {
   final linhas = [for (final p in atuais) (TextEditingController(text: p.nome), p.minutos)];
+
+  /// Confere antes de fechar: cada ciclo com nome, e nenhum nome repetido.
+  List<Programa> conferidos() {
+    final vistos = <String>{};
+    return [
+      for (final (nome, m) in linhas)
+        if (nome.text.trim().isEmpty)
+          throw const AppErro('CICLO', 'Todo ciclo precisa de um nome.')
+        else if (!vistos.add(normalizarTexto(nome.text)))
+          throw AppErro('CICLO', 'Há dois ciclos chamados "${nome.text.trim()}". Use nomes diferentes.')
+        else
+          Programa(nome.text.trim(), m),
+    ];
+  }
+
+  /// "Novo ciclo", "Novo ciclo 2"...: nunca começa repetido.
+  String nomeNovo() {
+    final usados = {for (final (n, _) in linhas) normalizarTexto(n.text)};
+    for (var i = 1;; i++) {
+      final nome = i == 1 ? 'Novo ciclo' : 'Novo ciclo $i';
+      if (!usados.contains(normalizarTexto(nome))) return nome;
+    }
+  }
+
   return showDialog<List<Programa>>(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, set) => AlertDialog(
+        scrollable: true,
         title: Text(t == TipoMaquina.lavadora ? 'Ciclos da lavadora' : 'Ciclos da secadora'),
         content: SizedBox(
           width: 460,
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text('Use o tempo que aparece no visor da máquina. Máximo: ${Fmt.minutos(maxMin)} (o tempo máximo por reserva).', style: const TextStyle(color: Cores.textoSuave)),
-              const SizedBox(height: 12),
+              const SizedBox(height: Medidas.espacoM),
               for (var i = 0; i < linhas.length; i++)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
                   child: Row(children: [
-                    Expanded(child: TextField(controller: linhas[i].$1, decoration: const InputDecoration(labelText: 'Nome', isDense: true))),
+                    Expanded(child: TextField(controller: linhas[i].$1, maxLength: 24, decoration: const InputDecoration(labelText: 'Nome', isDense: true, counterText: ''))),
                     IconButton(
                       onPressed: linhas[i].$2 > 5 ? () => set(() => linhas[i] = (linhas[i].$1, linhas[i].$2 - 5)) : null,
                       icon: const Icon(Icons.remove_circle_outline_rounded),
@@ -745,7 +803,7 @@ Future<List<Programa>?> _editarCiclos(BuildContext context, TipoMaquina t, List<
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
-                  onPressed: () => set(() => linhas.add((TextEditingController(text: 'Novo ciclo'), 60.clamp(5, maxMin)))),
+                  onPressed: () => set(() => linhas.add((TextEditingController(text: nomeNovo()), 60.clamp(5, maxMin)))),
                   icon: const Icon(Icons.add_rounded),
                   label: const Text('Adicionar ciclo'),
                 ),
@@ -755,9 +813,13 @@ Future<List<Programa>?> _editarCiclos(BuildContext context, TipoMaquina t, List<
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, [for (final (nome, m) in linhas) Programa(nome.text.trim(), m)]),
-            child: const Text('Salvar'),
+          BotaoAcao(
+            rotulo: 'Salvar',
+            expandir: false,
+            onPressed: () async {
+              Navigator.pop(c, conferidos());
+              return true;
+            },
           ),
         ],
       ),

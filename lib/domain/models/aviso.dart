@@ -23,6 +23,11 @@ class Aviso {
   /// Rota para abrir ao tocar, ex.: "/reserva/r12".
   final String? rota;
 
+  /// O corpo sem repetir o título ("Sua roupa está pronta! Retire da…"), para
+  /// quando os dois aparecem juntos.
+  String get corpoSemTitulo =>
+      corpo.startsWith(titulo) ? corpo.substring(titulo.length).trim() : corpo;
+
   Aviso copyWith({bool? lido}) => Aviso(
         id: id,
         aptoId: aptoId,

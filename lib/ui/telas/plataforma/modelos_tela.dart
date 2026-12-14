@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/texto.dart' show normalizarTexto;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../widgets/base.dart';
+import '../../widgets/formulario.dart';
 import '../sindico/sindico_shell.dart';
 import 'ficha_condominio.dart' show descreverFaixa, editarFaixa, pedirInteiro;
 
@@ -27,25 +29,24 @@ class ModelosTela extends ConsumerWidget {
 
     Future<void> novo() async {
       final nome = TextEditingController(), descricao = TextEditingController();
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (d) => AlertDialog(
-          title: const Text('Novo modelo'),
-          content: SizedBox(
-            width: 380,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: nome, decoration: const InputDecoration(labelText: 'Nome')),
-              const SizedBox(height: 10),
-              TextField(controller: descricao, decoration: const InputDecoration(labelText: 'Para que serve')),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Criar')),
-          ],
-        ),
+      final ok = await abrirFormulario<bool>(
+        context,
+        titulo: 'Novo modelo',
+        salvar: 'Criar',
+        largura: 380,
+        campos: (_, _) => [
+          TextField(controller: nome, autofocus: true, decoration: const InputDecoration(labelText: 'Nome')),
+          const SizedBox(height: 10),
+          TextField(controller: descricao, decoration: const InputDecoration(labelText: 'Para que serve')),
+        ],
+        aoSalvar: () async {
+          if (nome.text.trim().isEmpty) throw const AppErro('NOME', 'Dê um nome ao modelo.');
+          if (modelos.any((m) => normalizarTexto(m.nome) == normalizarTexto(nome.text))) throw const AppErro('NOME', 'Já existe um modelo com esse nome.');
+          await plataforma.salvarModelo(ModeloRegras(id: '', nome: nome.text.trim(), descricao: descricao.text.trim()));
+          return true;
+        },
       );
-      if (ok == true) await salvar(ModeloRegras(id: '', nome: nome.text.trim(), descricao: descricao.text.trim()));
+      if (ok == true && context.mounted) mostrarSucesso(context, 'Modelo criado.');
     }
 
     return PaginaSindico(
@@ -72,7 +73,13 @@ class ModelosTela extends ConsumerWidget {
                         icon: const Icon(Icons.delete_outline_rounded),
                         onPressed: () async {
                           final ok = await confirmar(context, titulo: 'Apagar "${m.nome}"?', texto: 'Condomínios já criados não mudam.', sim: 'Apagar', perigo: true);
-                          if (ok) await plataforma.apagarModelo(m.id);
+                          if (!ok) return;
+                          try {
+                            await plataforma.apagarModelo(m.id);
+                            if (context.mounted) mostrarSucesso(context, 'Modelo apagado.');
+                          } catch (e) {
+                            if (context.mounted) mostrarErro(context, e);
+                          }
                         },
                       ),
                 children: [

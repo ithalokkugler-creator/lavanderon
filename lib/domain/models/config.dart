@@ -1,3 +1,4 @@
+import '../../core/texto.dart';
 import 'maquina.dart';
 import 'reserva.dart';
 import 'unset.dart';
@@ -82,6 +83,12 @@ class ConfigRegras {
 
   int limiteSemana(TipoMaquina t) =>
       t == TipoMaquina.lavadora ? lavagensSemana : secagensSemana;
+
+  /// Quanto antes do início dá para confirmar. Nunca passa de um horário: a
+  /// máquina ficaria em uso dentro de um horário que outra pessoa ainda pode
+  /// reservar. Mais cedo que isso é começar antes (a reserva muda de horário).
+  int get confirmarAntesMin =>
+      checkinAntesMin < slotMin ? checkinAntesMin : slotMin;
 
   /// Quantos horários (slots) uma reserva de [minutos] ocupa.
   int horariosPara(int minutos) =>
@@ -194,6 +201,18 @@ class ConfigRegras {
 
   int limiteDia(TipoMaquina t) =>
       t == TipoMaquina.lavadora ? lavagensDia : secagensDia;
+
+  /// Ciclo que já vem escolhido para este tipo de máquina, em qualquer tela.
+  Programa? programaPadrao(TipoMaquina t) =>
+      programaPadraoDe(programas[t] ?? const []);
+}
+
+/// O ciclo "Normal"; sem ele, o do meio da lista (`null` = lista vazia).
+Programa? programaPadraoDe(List<Programa> programas) {
+  for (final p in programas) {
+    if (p.nome.trim().toLowerCase() == 'normal') return p;
+  }
+  return programas.isEmpty ? null : programas[programas.length ~/ 2];
 }
 
 class SlotMaquina {
@@ -271,8 +290,8 @@ class CampoRegra {
   /// "15 min", "7 dias", "2 vezes".
   String formatar(int v) => switch (unidade) {
         Unidade.minutos => '$v min',
-        Unidade.dias => v == 1 ? '1 dia' : '$v dias',
-        Unidade.vezes => v == 1 ? '1 vez' : '$v vezes',
+        Unidade.dias => qtd(v, 'dia'),
+        Unidade.vezes => qtd(v, 'vez', 'vezes'),
         Unidade.numero => '$v',
       };
 

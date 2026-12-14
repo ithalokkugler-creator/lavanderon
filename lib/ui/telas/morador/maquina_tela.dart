@@ -8,6 +8,7 @@ import '../../fluxos/fluxos.dart';
 import '../../fluxos/relatar_paginas.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
+import '../../util/navegacao.dart';
 import '../../widgets/base.dart';
 import '../../widgets/maquina_widgets.dart';
 import '../../widgets/reserva_widgets.dart';
@@ -20,9 +21,23 @@ class MaquinaTela extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
-    final m = (ref.watch(maquinasProvider).value ?? const <Maquina>[]).where((x) => x.id == maquinaId).firstOrNull;
-    if (m == null) return const PaginaMorador(titulo: 'Máquina', voltar: true, filhos: [Center(child: CircularProgressIndicator())]);
+    final agora = ref.horaDaTela();
+    final maquinas = ref.watch(maquinasProvider);
+    final m = (maquinas.value ?? const <Maquina>[]).where((x) => x.id == maquinaId && x.status != StatusMaquina.desativada).firstOrNull;
+    if (m == null) {
+      return PaginaMorador(titulo: 'Máquina', voltar: true, filhos: [
+        CarregandoOuNada(
+          carregando: maquinas.isLoading && !maquinas.hasValue,
+          vazio: EstadoVazio(
+            icone: Icons.local_laundry_service_outlined,
+            titulo: 'Esta máquina não existe mais',
+            texto: 'Ela pode ter sido trocada ou desativada. Veja no início as máquinas da lavanderia.',
+            acao: 'Ir para o início',
+            onAcao: () => context.go('/m/inicio'),
+          ),
+        ),
+      ]);
+    }
     return PaginaMorador(titulo: m.nome, subtitulo: nomeTipo(m.tipo), voltar: true, filhos: [PainelMaquina(maquina: m, agora: agora, rotaReserva: (id) => '/m/reserva/$id')]);
   }
 }
@@ -38,15 +53,22 @@ class PainelMaquina extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final m = maquina;
-    final v = visualMaquina(m, agora);
     final ctx = ref.watch(contextoAcaoProvider);
+    final v = visualMaquina(m, agora, meuApto: ctx?.aptoId);
     final ativo = ref.watch(aptoAtivoProvider);
     final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     final reservasApto = ctx == null ? const <Reserva>[] : (ref.watch(reservasDoAptoProvider(ctx.aptoId)).value ?? const <Reserva>[]);
     final cfg = ref.watch(configProvider).value;
+    // Quem chega pelo QR da máquina acha aqui a própria reserva, mesmo antes
+    // da janela de confirmação: o cartão já diz quando dá para começar.
     final minhaAqui = reservasApto
-        .where((r) => r.maquinaId == m.id && (r.status == StatusReserva.emUso || (r.status == StatusReserva.agendada && r.podeConfirmar(agora, antesMin: cfg?.checkinAntesMin ?? 10, toleranciaMin: cfg?.toleranciaMin ?? 15))))
-        .firstOrNull;
+        .where((r) =>
+            r.maquinaId == m.id &&
+            (r.status == StatusReserva.emUso ||
+                (r.status == StatusReserva.agendada &&
+                    (r.podeConfirmar(agora, antesMin: cfg?.confirmarAntesMin ?? 10, toleranciaMin: cfg?.toleranciaMin ?? 15) ||
+                        (v.minha && m.situacao == SituacaoMaquina.reservada && r.inicio.isAfter(agora))))))
+        .fold<Reserva?>(null, (a, r) => a == null || r.inicio.isBefore(a.inicio) ? r : a);
     final grade = ref.watch(gradeProvider((hoje, m.tipo))).value ?? const <SlotGrade>[];
     final agendaHoje = [
       for (final s in grade)
@@ -62,27 +84,27 @@ class PainelMaquina extends ConsumerWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           IconeMaquina(m.tipo, cor: v.cor, tamanho: 64),
-          const SizedBox(width: 16),
+          const SizedBox(width: Medidas.espaco),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Selo(cor: v.cor, icone: v.icone, texto: v.rotulo, forte: true),
-              const SizedBox(height: 8),
-              Text(v.detalhe, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              const SizedBox(height: Medidas.espacoP),
+              TextoPartes(v.detalhe, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             ]),
           ),
           if (v.restante != null && !v.restante!.isNegative)
             AnelCronometro(restante: v.restante!, total: Duration(minutes: m.cicloMin), cor: v.cor, tamanho: 64, grosso: true),
         ]),
-        if (m.alerta != null) ...[const SizedBox(height: 14), FaixaAlerta(cor: Cores.reservada, icone: Icons.info_outline_rounded, titulo: 'Atenção', texto: m.alerta)],
-        const SizedBox(height: 14),
+        if (m.alerta != null) ...[const SizedBox(height: Medidas.espacoM), FaixaAlerta(cor: Cores.reservada, icone: Icons.info_outline_rounded, titulo: 'Atenção', texto: m.alerta)],
+        const SizedBox(height: Medidas.espacoM),
         LinhaInfo(Icons.timer_outlined, 'Ciclo padrão: ${Fmt.minutos(m.cicloMin)}'),
       ]),
     );
 
     final acoes = <Widget>[
       if (minhaAqui != null) ...[
-        CartaoReservaFoco(reserva: minhaAqui, agora: agora, onDetalhes: rotaReserva == null ? null : () => context.go(rotaReserva!(minhaAqui.id))),
-        const SizedBox(height: 12),
+        CartaoReservaFoco(reserva: minhaAqui, agora: agora, onDetalhes: rotaReserva == null ? null : () => abrirTela(context, rotaReserva!(minhaAqui.id))),
+        const SizedBox(height: Medidas.espacoM),
       ],
       if (ctx != null && ativo && livreAgora && minhaAqui == null) ...[
         BotaoAcao(rotulo: 'Usar agora', icone: Icons.play_circle_fill_rounded, onPressed: () async => fluxoUsarAgora(context, ref, m, ctx)),
@@ -93,12 +115,15 @@ class PainelMaquina extends ConsumerWidget {
           rotulo: 'Roupa de alguém na máquina',
           icone: Icons.checkroom_rounded,
           cor: Cores.pronta,
-          onPressed: () async => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RoupaNaMaquinaPagina(maquinaId: m.id))),
+          onPressed: () async => await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => RoupaNaMaquinaPagina(maquinaId: m.id))) ?? false,
         ),
         const SizedBox(height: 10),
       ],
       if (ctx != null && ativo && aoReservar != null) ...[
-        BotaoAcao(rotulo: 'Reservar um horário', icone: Icons.calendar_month_rounded, estilo: EstiloBotao.contorno, onPressed: () async => aoReservar!()),
+        BotaoAcao(rotulo: 'Reservar um horário', icone: Icons.calendar_month_rounded, estilo: EstiloBotao.contorno, onPressed: () async {
+          aoReservar!();
+          return true;
+        }),
         const SizedBox(height: 10),
       ],
       if (ctx != null)
@@ -107,26 +132,34 @@ class PainelMaquina extends ConsumerWidget {
           icone: Icons.build_circle_outlined,
           estilo: EstiloBotao.contorno,
           cor: Cores.problema,
-          onPressed: () async => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RelatarMaquinaPagina(maquinaId: m.id))),
+          onPressed: () async => await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => RelatarMaquinaPagina(maquinaId: m.id))) ?? false,
+        ),
+      // Sem falar o motivo: no tablet, outras pessoas estão olhando.
+      if (ctx != null && !ativo)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Text('Para usar ou reservar máquinas, fale com o síndico.', textAlign: TextAlign.center, style: TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w600)),
         ),
     ];
 
     final agenda = CartaoBase(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Agenda de hoje', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
+        const SizedBox(height: Medidas.espacoP),
         if (agendaHoje.isEmpty) const Text('Sem mais horários hoje.', style: TextStyle(color: Cores.textoSuave)),
         for (final (s, sm) in agendaHoje.take(10))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 5),
             child: Row(children: [
-              SizedBox(width: 92, child: Text('${Fmt.hora(s.inicio)}–${Fmt.hora(s.fim)}', style: const TextStyle(fontWeight: FontWeight.w800))),
+              SizedBox(width: 92, child: TextoPartes(Fmt.horas(s.inicio, s.fim), style: const TextStyle(fontWeight: FontWeight.w800))),
               Expanded(
                 child: sm == null || sm.motivoIndisponivel != null
                     ? Text(sm?.motivoIndisponivel ?? 'Indisponível', style: const TextStyle(color: Cores.indisponivel))
                     : sm.livre
                         ? const Text('Livre', style: TextStyle(color: Cores.livre, fontWeight: FontWeight.w800))
-                        : Text('Reservado · Ap ${sm.aptoReserva ?? '—'}', style: const TextStyle(color: Cores.reservada, fontWeight: FontWeight.w700)),
+                        : ctx != null && sm.aptoReserva == ctx.aptoId
+                            ? const Align(alignment: Alignment.centerLeft, child: Selo(cor: Cores.marca, icone: Icons.person_rounded, texto: 'Sua reserva', forte: true))
+                            : Text('Reservado · Ap ${sm.aptoReserva ?? '—'}', style: const TextStyle(color: Cores.reservada, fontWeight: FontWeight.w700)),
               ),
             ]),
           ),
@@ -135,11 +168,11 @@ class PainelMaquina extends ConsumerWidget {
 
     if (largo) {
       return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(flex: 3, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [cabecalho, const SizedBox(height: 16), ...acoes])),
-        const SizedBox(width: 24),
+        Expanded(flex: 3, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [cabecalho, const SizedBox(height: Medidas.espaco), ...acoes])),
+        const SizedBox(width: Medidas.espacoG),
         Expanded(flex: 2, child: agenda),
       ]);
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [cabecalho, const SizedBox(height: 16), ...acoes, const SizedBox(height: 16), agenda]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [cabecalho, const SizedBox(height: Medidas.espaco), ...acoes, const SizedBox(height: Medidas.espaco), agenda]);
   }
 }

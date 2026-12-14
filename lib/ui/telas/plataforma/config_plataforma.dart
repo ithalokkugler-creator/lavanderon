@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/versao.dart';
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../widgets/base.dart';
@@ -49,34 +50,37 @@ class _ConfigPlataformaTelaState extends ConsumerState<ConfigPlataformaTela> {
           child: CartaoBase(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               TextField(controller: _site, decoration: const InputDecoration(labelText: 'Endereço do app', helperText: 'Base dos links e QR dos condomínios.')),
-              const SizedBox(height: 12),
-              TextField(controller: _whats, decoration: const InputDecoration(labelText: 'WhatsApp do suporte', helperText: 'Guardado. Ainda não aparece no app dos condomínios.')),
-              const SizedBox(height: 12),
-              TextField(controller: _email, decoration: const InputDecoration(labelText: 'E-mail do suporte', helperText: 'Guardado. Ainda não aparece no app dos condomínios.')),
-              const SizedBox(height: 12),
-              TextField(controller: _versao, decoration: const InputDecoration(labelText: 'Versão mínima do app', helperText: 'Guardada. O app ainda não confere a versão (próxima etapa).')),
-              const SizedBox(height: 12),
-              TextField(controller: _aviso, maxLines: 3, decoration: const InputDecoration(labelText: 'Aviso para todos os condomínios (opcional)', helperText: 'Guardado. A faixa nos apps ainda não foi feita (próxima etapa).', alignLabelWithHint: true)),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
+              TextField(controller: _whats, decoration: const InputDecoration(labelText: 'WhatsApp do suporte', helperText: 'Com DDD. Aparece em "Falar com o suporte" na área do síndico.')),
+              const SizedBox(height: 20),
+              TextField(controller: _email, decoration: const InputDecoration(labelText: 'E-mail do suporte', helperText: 'Aparece em "Falar com o suporte" na área do síndico.')),
+              const SizedBox(height: 20),
+              TextField(controller: _versao, decoration: InputDecoration(labelText: 'Versão mínima do app', helperText: 'Quem estiver numa versão menor vê "Há uma versão nova". Publique o app antes de subir este número (hoje: $versaoApp).', helperMaxLines: 6)),
+              const SizedBox(height: 20),
+              TextField(controller: _aviso, maxLines: 3, decoration: const InputDecoration(labelText: 'Aviso geral (opcional)', helperText: 'Aparece numa faixa no alto do app de todos os condomínios, até você apagar.', helperMaxLines: 4, alignLabelWithHint: true)),
+              const SizedBox(height: Medidas.espaco),
               Row(children: [
                 BotaoAcao(
                   rotulo: 'Salvar',
                   icone: Icons.save_rounded,
                   expandir: false,
                   sucesso: 'Configurações salvas.',
-                  onPressed: () => ref.read(plataformaRepositoryProvider)!.atualizarConfig(ConfigPlataforma(
-                        enderecoSite: _site.text.trim(),
-                        whatsappSuporte: _whats.text.trim(),
-                        emailSuporte: _email.text.trim(),
-                        versaoMinima: _versao.text.trim(),
-                        avisoGeral: _aviso.text.trim(),
-                      )),
+                  onPressed: () async {
+                    await ref.read(plataformaRepositoryProvider)!.atualizarConfig(ConfigPlataforma(
+                          enderecoSite: _site.text.trim(),
+                          whatsappSuporte: _whats.text.trim(),
+                          emailSuporte: _email.text.trim(),
+                          versaoMinima: _versao.text.trim(),
+                          avisoGeral: _aviso.text.trim(),
+                        ));
+                    return true;
+                  },
                 ),
               ]),
             ]),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: Medidas.espacoM),
         ConteudoLimitado(
           largura: 640,
           child: CartaoBase(

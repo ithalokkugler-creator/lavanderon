@@ -24,6 +24,10 @@ abstract class PlataformaRepository {
   /// Quantas reservas futuras uma suspensão cancelaria.
   Future<int> impactoSuspensao(String condoId);
 
+  /// Chave que vai no link do condomínio. A equipe lê a do próprio
+  /// condomínio; `null` enquanto não chegou (ou sem acesso a ela).
+  Stream<String?> chaveAcesso(String condoId);
+
   /// Gera uma chave nova: todos os aparelhos antigos precisam do link novo.
   Future<String> trocarChave(String condoId);
 

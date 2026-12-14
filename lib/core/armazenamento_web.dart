@@ -32,3 +32,6 @@ void trocarEndereco(String caminho) {
     web.window.history.replaceState(null, '', caminho);
   } catch (_) {}
 }
+
+/// Abre o app de novo, para pegar a versão publicada.
+void recarregarPagina() => web.window.location.reload();

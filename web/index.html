@@ -6,7 +6,7 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Lavanderia do Condomínio Vision">
+  <meta name="description" content="Reservas da lavanderia do condomínio, sem surpresas.">
   <meta name="theme-color" content="#0D47A1">
 
   <meta name="mobile-web-app-capable" content="yes">
@@ -18,8 +18,56 @@
 
   <title>CicloCerto</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    /* Tela da marca enquanto o app baixa. O fundo é o mesmo do app (Cores.fundo):
+       quando ela some, nada pisca. */
+    html, body { margin: 0; height: 100%; background: #F4F7FB; }
+    #abrindo {
+      position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 16px; padding: 24px; box-sizing: border-box;
+      background: #F4F7FB; color: #0D47A1; text-align: center;
+      font-family: Nunito, ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      transition: opacity .3s ease-out;
+    }
+    #abrindo.pronto { opacity: 0; pointer-events: none; }
+    #abrindo strong { font-size: 28px; font-weight: 900; letter-spacing: -.5px; }
+    #abrindo p { margin: 0; max-width: 320px; font-size: 15px; line-height: 1.45; color: #4F5E78; }
+    #abrindo a { color: #0D47A1; font-weight: 700; }
+    #abrindo .onda { animation: onda 1.8s linear infinite; }
+    @keyframes onda { to { transform: translateX(-40px); } }
+    @media (prefers-reduced-motion: reduce) { #abrindo .onda { animation: none; } #abrindo { transition: none; } }
+  </style>
 </head>
 <body>
+  <div id="abrindo" role="status" aria-label="Abrindo o CicloCerto">
+    <svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true">
+      <clipPath id="vidro"><circle cx="42" cy="42" r="29"/></clipPath>
+      <circle cx="42" cy="42" r="38" fill="none" stroke="#0D47A1" stroke-width="7"/>
+      <circle cx="42" cy="42" r="29" fill="#E3F2FD"/>
+      <g clip-path="url(#vidro)">
+        <path class="onda" fill="#00ACC1" d="M0 45q10-8 20 0t20 0 20 0 20 0 20 0 20 0V84H0z"/>
+      </g>
+      <circle cx="33" cy="32" r="4.5" fill="#fff"/>
+    </svg>
+    <strong>CicloCerto</strong>
+    <p id="demora" hidden>Está demorando mais que o normal. Confira a internet e <a href="" onclick="location.reload(); return false">tente de novo</a>.</p>
+    <noscript><p>O CicloCerto precisa de JavaScript para funcionar. Ligue-o nas configurações do navegador.</p></noscript>
+  </div>
+  <script>
+    (function () {
+      var tela = document.getElementById('abrindo');
+      var demora = setTimeout(function () { document.getElementById('demora').hidden = false; }, 20000);
+      addEventListener('flutter-first-frame', function () {
+        clearTimeout(demora);
+        // Dois quadros de folga: o app já está pintado por baixo quando esta some.
+        requestAnimationFrame(function () { requestAnimationFrame(function () {
+          tela.classList.add('pronto');
+          setTimeout(function () { tela.remove(); }, 400);
+        }); });
+      }, { once: true });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lavanderon/data/demo/demo_lavanderon_repository.dart';
 import 'package:lavanderon/data/demo/demo_plataforma_repository.dart';
@@ -195,5 +197,23 @@ void main() {
     expect(codigoValido('aurora'), isTrue);
     expect(codigoValido('a'), isFalse);
     expect(codigoValido('Aurora'), isFalse);
+  });
+
+  // Sem internet, uma gravação direta espera a rede sem dar erro nenhum: a
+  // janela ficava girando. `_gravando` confere o servidor antes.
+  test('na nuvem, quem grava direto confere a internet antes', () {
+    final fonte = File('lib/data/nuvem/firestore_plataforma_repository.dart')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
+    final semConferir = [
+      for (final bloco in fonte.split('\n  @override\n').skip(1))
+        if (bloco.contains('_tentar(() async {') &&
+            RegExp(r'\.(update|set|delete)\(|\.commit\(\)').hasMatch(bloco))
+          RegExp(r'(\w+)\(').firstMatch(bloco)!.group(1)!,
+    ];
+    // Estes já falam com o servidor antes de gravar: leem um documento que o
+    // aparelho ainda não tem, ou passam primeiro pela fila do condomínio.
+    expect(semConferir, unorderedEquals(['criarCondominio', 'atualizarDados', 'aceitarConvite']));
+    expect('_gravando(() async {'.allMatches(fonte).length, greaterThan(10));
   });
 }

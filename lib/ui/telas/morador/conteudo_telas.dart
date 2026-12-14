@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/texto.dart' show normalizarTexto, qtd;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
+import '../../util/navegacao.dart';
 import '../../widgets/base.dart';
 import '../../widgets/maquina_widgets.dart';
 import 'shell_morador.dart';
@@ -41,7 +43,7 @@ class CorpoTexto extends StatelessWidget {
           blocos.add(Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(l, style: t.bodyLarge)));
         }
       }
-      blocos.add(const SizedBox(height: 8));
+      blocos.add(const SizedBox(height: Medidas.espacoP));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: blocos);
   }
@@ -53,24 +55,29 @@ class NoticiasTela extends ConsumerWidget {
   const NoticiasTela({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     final lista = [...(ref.watch(noticiasProvider).value ?? const <Noticia>[])]
       ..sort((a, b) => a.fixada != b.fixada ? (a.fixada ? -1 : 1) : b.publicadaEm.compareTo(a.publicadaEm));
+    final eu = ref.watch(sessaoProvider).moradorEfetivo?.id;
     return PaginaMorador(
       titulo: 'Notícias',
       subtitulo: 'Comunicados do síndico',
       filhos: [
         if (lista.isEmpty) const EstadoVazio(icone: Icons.campaign_outlined, titulo: 'Nenhum comunicado ainda'),
-        for (final n in lista) Padding(padding: const EdgeInsets.only(bottom: 12), child: CartaoNoticia(noticia: n, agora: agora, onTap: () => context.go('/m/noticia/${n.id}'))),
+        for (final n in lista) Padding(padding: const EdgeInsets.only(bottom: 12), child: CartaoNoticia(noticia: n, agora: agora, lida: n.lidaPor(eu), onTap: () => abrirTela(context, '/m/noticia/${n.id}'))),
       ],
     );
   }
 }
 
 class CartaoNoticia extends StatelessWidget {
-  const CartaoNoticia({super.key, required this.noticia, required this.agora, this.onTap});
+  const CartaoNoticia({super.key, required this.noticia, required this.agora, this.lida = true, this.onTap});
   final Noticia noticia;
   final DateTime agora;
+
+  /// Quem está vendo já leu? Sem ninguém identificado (tablet), não há o que
+  /// destacar.
+  final bool lida;
   final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
@@ -80,17 +87,20 @@ class CartaoNoticia extends StatelessWidget {
       corBorda: noticia.prioridade == PrioridadeNoticia.urgente ? cor.withValues(alpha: 0.4) : null,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Selo(cor: cor, icone: ic, texto: rot),
-          if (noticia.fixada) ...[const SizedBox(width: 8), const Selo(cor: Cores.textoSuave, icone: Icons.push_pin_rounded, texto: 'Fixada')],
-          const Spacer(),
-          if (!noticia.lida) Container(width: 10, height: 10, decoration: const BoxDecoration(color: Cores.marca, shape: BoxShape.circle)),
+          Expanded(
+            child: Wrap(spacing: Medidas.espacoP, runSpacing: 4, children: [
+              Selo(cor: cor, icone: ic, texto: rot),
+              if (noticia.fixada) const Selo(cor: Cores.textoSuave, icone: Icons.push_pin_rounded, texto: 'Fixada'),
+            ]),
+          ),
+          if (!lida) Container(width: 10, height: 10, decoration: const BoxDecoration(color: Cores.marca, shape: BoxShape.circle)),
         ]),
         const SizedBox(height: 10),
-        Text(noticia.titulo, style: TextStyle(fontSize: 17, fontWeight: noticia.lida ? FontWeight.w700 : FontWeight.w900)),
+        Text(noticia.titulo, style: TextStyle(fontSize: 17, fontWeight: lida ? FontWeight.w700 : FontWeight.w900)),
         const SizedBox(height: 4),
         Text(noticia.resumo, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Cores.textoSuave)),
-        const SizedBox(height: 8),
-        Text('${noticia.autor} · ${Fmt.dia(noticia.publicadaEm, agora)}', style: const TextStyle(color: Cores.textoFraco, fontSize: 12.5, fontWeight: FontWeight.w700)),
+        const SizedBox(height: Medidas.espacoP),
+        TextoPartes('${noticia.autor} · ${Fmt.dia(noticia.publicadaEm, agora)}', style: const TextStyle(color: Cores.textoFraco, fontSize: 12.5, fontWeight: FontWeight.w700)),
       ]),
     );
   }
@@ -107,13 +117,32 @@ class _NoticiaTelaState extends ConsumerState<NoticiaTela> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() => ref.read(lavanderonRepositoryProvider).marcarNoticiaLida(widget.id));
+    final eu = ref.read(sessaoProvider).moradorEfetivo;
+    if (eu != null) Future.microtask(() => _marcarLida(eu));
+  }
+
+  /// Sem internet a leitura não é registrada: a notícia abre do mesmo jeito.
+  Future<void> _marcarLida(Morador eu) async {
+    if (!mounted) return;
+    try {
+      await ref.read(lavanderonRepositoryProvider).marcarNoticiaLida(widget.id, eu);
+    } catch (e) {
+      debugPrint('CicloCerto: leitura não registrada: $e');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final n = (ref.watch(noticiasProvider).value ?? const <Noticia>[]).where((x) => x.id == widget.id).firstOrNull;
-    if (n == null) return const PaginaMorador(titulo: 'Notícia', voltar: true, filhos: []);
+    final lista = ref.watch(noticiasProvider);
+    final n = (lista.value ?? const <Noticia>[]).where((x) => x.id == widget.id).firstOrNull;
+    if (n == null) {
+      return PaginaMorador(titulo: 'Notícia', voltar: true, filhos: [
+        CarregandoOuNada(
+          carregando: lista.isLoading && !lista.hasValue,
+          vazio: EstadoVazio(icone: Icons.campaign_outlined, titulo: 'Este comunicado não está mais no ar', acao: 'Ver notícias', onAcao: () => context.go('/m/noticias')),
+        ),
+      ]);
+    }
     final (cor, ic, rot) = visualPrioridade(n.prioridade);
     return PaginaMorador(
       titulo: 'Notícia',
@@ -125,10 +154,10 @@ class _NoticiaTelaState extends ConsumerState<NoticiaTela> {
             padding: const EdgeInsets.all(26),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Selo(cor: cor, icone: ic, texto: rot),
-              const SizedBox(height: 12),
+              const SizedBox(height: Medidas.espacoM),
               Text(n.titulo, style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 6),
-              Text('${n.autor} · ${Fmt.dataLonga(n.publicadaEm)} · ${n.leituras} leituras', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
+              TextoPartes('${n.autor} · ${Fmt.dataLonga(n.publicadaEm)} · ${qtd(n.leituras, 'leitura')}', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
               const Divider(height: 34),
               CorpoTexto(n.corpo),
             ]),
@@ -141,15 +170,26 @@ class _NoticiaTelaState extends ConsumerState<NoticiaTela> {
 
 // ───────────────────────── Tutoriais ─────────────────────────
 
-IconData iconeCategoriaTutorial(String c) {
-  final x = c.toLowerCase();
-  if (x.contains('secad')) return Icons.dry_rounded;
-  if (x.contains('lavad')) return Icons.local_laundry_service_rounded;
-  if (x.contains('etiqueta') || x.contains('símbol')) return Icons.label_rounded;
-  if (x.contains('segur') || x.contains('cuidad')) return Icons.health_and_safety_rounded;
-  if (x.contains('produto') || x.contains('dosag')) return Icons.water_drop_rounded;
-  if (x.contains('primeir') || x.contains('sistema')) return Icons.rocket_launch_rounded;
-  return Icons.menu_book_rounded;
+class IconeCategoria extends StatelessWidget {
+  const IconeCategoria(this.categoria, {super.key, required this.cor});
+  final String categoria;
+  final Color cor;
+  @override
+  Widget build(BuildContext context) {
+    final x = categoria.toLowerCase();
+    if (x.contains('secad')) return IconeTipo(TipoMaquina.secadora, cor: cor);
+    if (x.contains('lavad')) return IconeTipo(TipoMaquina.lavadora, cor: cor);
+    final icone = x.contains('etiqueta') || x.contains('símbol')
+        ? Icons.label_rounded
+        : x.contains('segur') || x.contains('cuidad')
+            ? Icons.health_and_safety_rounded
+            : x.contains('produto') || x.contains('dosag')
+                ? Icons.water_drop_rounded
+                : x.contains('primeir') || x.contains('sistema')
+                    ? Icons.rocket_launch_rounded
+                    : Icons.menu_book_rounded;
+    return Icon(icone, color: cor);
+  }
 }
 
 class TutoriaisTela extends ConsumerStatefulWidget {
@@ -165,7 +205,7 @@ class _TutoriaisTelaState extends ConsumerState<TutoriaisTela> {
   Widget build(BuildContext context) => PaginaMorador(
         titulo: 'Tutoriais',
         subtitulo: 'Como lavar e secar do jeito certo',
-        filhos: [ListaTutoriais(busca: _busca, onBusca: (v) => setState(() => _busca = v), onAbrir: (t) => context.go('${widget.rotaBase}/${t.id}'))],
+        filhos: [ListaTutoriais(busca: _busca, onBusca: (v) => setState(() => _busca = v), onAbrir: (t) => abrirTela(context, '${widget.rotaBase}/${t.id}'))],
       );
 }
 
@@ -177,13 +217,13 @@ class ListaTutoriais extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final todos = ref.watch(tutoriaisProvider).value ?? const <Tutorial>[];
-    final q = busca.toLowerCase();
+    final q = normalizarTexto(busca);
     final lista = q.isEmpty
         ? todos
-        : todos.where((t) => '${t.titulo} ${t.resumo} ${t.categoria} ${t.passos.map((p) => '${p.titulo} ${p.texto}').join(' ')}'.toLowerCase().contains(q)).toList();
+        : todos.where((t) => normalizarTexto('${t.titulo} ${t.resumo} ${t.categoria} ${t.passos.map((p) => '${p.titulo} ${p.texto}').join(' ')}').contains(q)).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextField(onChanged: onBusca, decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Buscar: edredom, tênis, lã, filtro…')),
-      const SizedBox(height: 16),
+      const SizedBox(height: Medidas.espaco),
       LayoutBuilder(builder: (context, c) {
         final cols = c.maxWidth >= 1000 ? 3 : (c.maxWidth >= 620 ? 2 : 1);
         return Wrap(spacing: 12, runSpacing: 12, children: [
@@ -196,10 +236,11 @@ class ListaTutoriais extends ConsumerWidget {
                   Container(
                     width: 48,
                     height: 48,
-                    decoration: BoxDecoration(color: Cores.fundoDe(Cores.agua), borderRadius: BorderRadius.circular(14)),
-                    child: Icon(iconeCategoriaTutorial(t.categoria), color: const Color(0xFF00838F)),
+                    decoration: BoxDecoration(color: Cores.fundoDe(Cores.agua), borderRadius: BorderRadius.circular(Medidas.raioMedio)),
+                    alignment: Alignment.center,
+                    child: IconeCategoria(t.categoria, cor: Cores.aguaEscura),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: Medidas.espacoM),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(t.categoria.toUpperCase(), style: const TextStyle(fontSize: 11, letterSpacing: 1, fontWeight: FontWeight.w900, color: Cores.textoFraco)),
@@ -207,8 +248,8 @@ class ListaTutoriais extends ConsumerWidget {
                       Text(t.titulo, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                       const SizedBox(height: 4),
                       Text(t.resumo, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Cores.textoSuave, fontSize: 13.5)),
-                      const SizedBox(height: 8),
-                      Text('${t.passos.length} passos · ${t.minutos} min de leitura', style: const TextStyle(color: Cores.textoFraco, fontSize: 12, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: Medidas.espacoP),
+                      TextoPartes('${qtd(t.passos.length, 'passo')} · ${t.minutos} min de leitura', style: const TextStyle(color: Cores.textoFraco, fontSize: 12, fontWeight: FontWeight.w700)),
                     ]),
                   ),
                 ]),
@@ -226,8 +267,16 @@ class TutorialTela extends ConsumerWidget {
   final String id;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final t = (ref.watch(tutoriaisProvider).value ?? const <Tutorial>[]).where((x) => x.id == id).firstOrNull;
-    if (t == null) return const PaginaMorador(titulo: 'Tutorial', voltar: true, filhos: []);
+    final lista = ref.watch(tutoriaisProvider);
+    final t = (lista.value ?? const <Tutorial>[]).where((x) => x.id == id).firstOrNull;
+    if (t == null) {
+      return PaginaMorador(titulo: 'Tutorial', voltar: true, filhos: [
+        CarregandoOuNada(
+          carregando: lista.isLoading && !lista.hasValue,
+          vazio: EstadoVazio(icone: Icons.menu_book_outlined, titulo: 'Este tutorial não existe mais', acao: 'Ver tutoriais', onAcao: () => context.go('/m/tutoriais')),
+        ),
+      ]);
+    }
     return PaginaMorador(titulo: 'Tutorial', voltar: true, filhos: [ConteudoLimitado(largura: 760, child: DetalheTutorial(tutorial: t))]);
   }
 }
@@ -243,15 +292,15 @@ class DetalheTutorial extends StatelessWidget {
       Container(
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(colors: [Color(0xFF006978), Color(0xFF00ACC1)]),
+          gradient: Cores.degradePronta,
           borderRadius: BorderRadius.circular(Medidas.raio),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Icon(iconeCategoriaTutorial(t.categoria), color: Colors.white),
-            const SizedBox(width: 8),
-            Text(t.categoria, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w800)),
-            if (t.tipoMaquina != null) ...[const SizedBox(width: 8), Icon(iconeTipo(t.tipoMaquina!), color: Colors.white70, size: 18)],
+            IconeCategoria(t.categoria, cor: Colors.white),
+            const SizedBox(width: Medidas.espacoP),
+            Flexible(child: Text(t.categoria, style: const TextStyle(color: Cores.claroSuave, fontWeight: FontWeight.w800))),
+            if (t.tipoMaquina != null) ...[const SizedBox(width: Medidas.espacoP), IconeTipo(t.tipoMaquina!, cor: Cores.claroSuave, tamanho: 18)],
           ]),
           const SizedBox(height: 10),
           Text(t.titulo, style: tt.headlineSmall?.copyWith(color: Colors.white)),
@@ -259,14 +308,14 @@ class DetalheTutorial extends StatelessWidget {
           Text(t.resumo, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
         ]),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: Medidas.espaco),
       for (final (i, p) in t.passos.indexed)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: CartaoBase(
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               CircleAvatar(radius: 16, backgroundColor: Cores.marca, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900))),
-              const SizedBox(width: 14),
+              const SizedBox(width: Medidas.espacoM),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(p.titulo, style: tt.titleMedium),
@@ -276,10 +325,10 @@ class DetalheTutorial extends StatelessWidget {
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: Cores.fundoDe(Cores.reservada), borderRadius: BorderRadius.circular(12)),
+                      decoration: BoxDecoration(color: Cores.fundoDe(Cores.reservada), borderRadius: BorderRadius.circular(Medidas.raioPequeno)),
                       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         const Icon(Icons.lightbulb_rounded, color: Cores.reservada, size: 20),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: Medidas.espacoP),
                         Expanded(child: Text(p.dica!, style: const TextStyle(fontWeight: FontWeight.w600))),
                       ]),
                     ),

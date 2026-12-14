@@ -4,13 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../ui/demo/demo_overlay.dart';
 import '../ui/tema/tema.dart';
+import '../ui/widgets/mensagens.dart';
+import 'aviso_roupa.dart';
 import 'router.dart';
 
 class LavanderonApp extends ConsumerWidget {
   const LavanderonApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Aviso de roupa pronta, se a pessoa ligou em Mais.
+    ref.watch(vigiaRoupaProvider);
+    return MaterialApp.router(
         title: 'CicloCerto',
         debugShowCheckedModeBanner: false,
         theme: temaLavanderon(),
@@ -22,6 +27,7 @@ class LavanderonApp extends ConsumerWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        builder: (context, child) => DemoOverlay(child: child ?? const SizedBox()),
+        builder: (context, child) => CentralMensagens(child: DemoOverlay(child: child ?? const SizedBox())),
       );
+  }
 }

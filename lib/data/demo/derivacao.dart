@@ -92,6 +92,14 @@ class Derivacao {
     if (proxima != null && mesmoDia(proxima.inicio, agora)) {
       livreAte = proxima.inicio;
     }
+    for (final f in e.fechamentos) {
+      if (f.ativo &&
+          f.inicio.isAfter(agora) &&
+          mesmoDia(f.inicio, agora) &&
+          (livreAte == null || f.inicio.isBefore(livreAte))) {
+        livreAte = f.inicio;
+      }
+    }
 
     String? alerta;
     final leve = e.ocorrencias.firstWhereOrNull((o) =>
@@ -121,6 +129,8 @@ class Derivacao {
       proximaReservaApto: proxima?.aptoId,
       alerta: alerta,
       roupaDeOutroMorador: roupaOutro,
+      fechada: e.fechamentos.any((f) =>
+          f.ativo && !f.inicio.isAfter(agora) && (f.fim == null || f.fim!.isAfter(agora))),
     );
   }
 
@@ -128,7 +138,11 @@ class Derivacao {
 
   List<SlotGrade> grade(DateTime dia, TipoMaquina tipo) {
     final d0 = inicioDoDia(dia);
-    final ms = e.baseDoTipo(tipo);
+    // Máquina desativada não conta no "3 de 6 livres".
+    final ms = e
+        .baseDoTipo(tipo)
+        .where((m) => m.status != StatusMaquina.desativada)
+        .toList();
     final agora = e.agora;
     final porSlot = (24 * 60) ~/ e.config.slotMin;
     final slots = <SlotGrade>[];
@@ -251,6 +265,34 @@ class Derivacao {
 
   // ------------------------------------------------------------ Estatísticas
 
+  /// Horários de máquina ocupados / utilizáveis no dia que começa em [d0].
+  double? _ocupacaoDoDia(DateTime d0) {
+    final usadas = e.reservas.values.where((r) =>
+        r.status == StatusReserva.agendada ||
+        r.status == StatusReserva.emUso ||
+        r.status == StatusReserva.concluida ||
+        r.status == StatusReserva.interrompida);
+    final porMaquina = groupBy(usadas, (Reserva r) => r.maquinaId);
+    final slotsDia = (24 * 60) ~/ e.config.slotMin;
+    var ocupados = 0, utilizaveis = 0;
+    for (final m in e.maquinas.values) {
+      if (m.status == StatusMaquina.desativada) continue;
+      final dela = porMaquina[m.id] ?? const <Reserva>[];
+      for (var i = 0; i < slotsDia; i++) {
+        final ini = d0.add(e.slot * i);
+        final fim = ini.add(e.slot);
+        if (dela.any((r) => r.inicio.isBefore(fim) && r.fim.isAfter(ini))) {
+          ocupados++;
+          utilizaveis++;
+        } else if (!e.indisponivelNoPeriodo(m, ini, fim) &&
+            e.fechamentoNoPeriodo(ini, fim) == null) {
+          utilizaveis++;
+        }
+      }
+    }
+    return utilizaveis == 0 ? null : ocupados / utilizaveis;
+  }
+
   Estatisticas estatisticas() {
     final agora = e.agora;
     final hoje0 = inicioDoDia(agora);
@@ -269,28 +311,22 @@ class Derivacao {
     }
 
     final hoje = todas.where((r) => mesmoDia(r.inicio, agora)).toList();
-    final ativasHoje = hoje.where((r) =>
-        r.status == StatusReserva.agendada ||
-        r.status == StatusReserva.emUso ||
-        r.status == StatusReserva.concluida);
-    final disponiveis = e.maquinas.values
-        .where((m) => m.status != StatusMaquina.desativada)
-        .length;
-    final slotsDia = (24 * 60) ~/ e.config.slotMin;
-    final ocupacao = disponiveis == 0
-        ? 0.0
-        : (ativasHoje.length / (disponiveis * slotsDia)).clamp(0.0, 1.0);
+    final ocupacao = _ocupacaoDoDia(hoje0);
 
     final noPeriodo =
         todas.where((r) => !r.inicio.isBefore(desde) && r.inicio.isBefore(agora)).toList();
     final uso = <String, int>{};
-    for (final m in e.maquinas.values.sortedBy<num>((m) => m.ordem)) {
-      uso[m.nome] = noPeriodo
+    for (final m in [
+      for (final t in TipoMaquina.values) ...e.baseDoTipo(t),
+    ]) {
+      final n = noPeriodo
           .where((r) =>
               r.maquinaId == m.id &&
               (r.status == StatusReserva.concluida ||
                   r.status == StatusReserva.emUso))
           .length;
+      if (n == 0 && m.status == StatusMaquina.desativada) continue;
+      uso[m.nome] = n;
     }
 
     final porApto = groupBy(noPeriodo.where(conta), (Reserva r) => r.aptoId);
@@ -333,7 +369,7 @@ class Derivacao {
       mapaCalor: mapa,
       ocorrenciasAbertas: abertas,
       taxaComparecimento30d: comparecimentoBase.isEmpty
-          ? 1.0
+          ? null
           : compareceu / comparecimentoBase.length,
     );
   }

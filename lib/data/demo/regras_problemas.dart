@@ -42,21 +42,18 @@ class RegrasProblemas {
 
   /// RN-13: realoca (ou marca "precisa de ação") as reservas agendadas da
   /// máquina que caem no período de indisponibilidade. `ate == null` afeta
-  /// todas as futuras. Devolve quantas reservas foram afetadas.
-  int tratarReservasAfetadas(String maquinaId, DateTime? ate) {
+  /// todas as futuras. Devolve quantas reservas foram afetadas. [causa]
+  /// completa "A Lavadora 2 ..." nos avisos e no histórico.
+  int tratarReservasAfetadas(String maquinaId, DateTime? ate,
+      {String causa = 'teve um problema'}) {
     final base = e.maquinaBase(maquinaId);
-    final agora = e.agora;
-    final afetadas = e.reservas.values
-        .where((r) =>
-            r.maquinaId == maquinaId &&
-            r.status == StatusReserva.agendada &&
-            r.fim.isAfter(agora) &&
-            (ate == null || r.inicio.isBefore(ate)))
-        .sortedBy<DateTime>((r) => r.inicio)
-        .toList();
+    final afetadas = reservasAfetadas(maquinaId, ate);
     for (final r in afetadas) {
+      // A outra máquina precisa estar livre até o FIM da reserva: uma
+      // reserva de 2 horários não pode cair em cima da de outra pessoa.
       final alt = d
           .alternativas(r.tipo, r.inicio,
+              fim: e.vale(3) ? r.fim : null,
               excetoMaquinaId: maquinaId, excetoReserva: r.id)
           .firstOrNull;
       if (alt != null) {
@@ -66,13 +63,13 @@ class RegrasProblemas {
           historico: [
             ...r.historico,
             e.linha(
-                'Reserva movida da ${base.nome} para a ${alt.nome} (problema na máquina)'),
+                'Reserva movida da ${base.nome} para a ${alt.nome} (a ${base.nome} $causa)'),
           ],
         ));
         e.avisar(
           r.aptoId,
           'Sua reserva foi movida para a ${alt.nome}',
-          'A ${base.nome} teve um problema. Movemos sua reserva das ${hora(r.inicio)} para a ${alt.nome}, mesmo horário. Toque para trocar.',
+          'A ${base.nome} $causa. Movemos sua reserva das ${hora(r.inicio)} para a ${alt.nome}, mesmo horário. Toque para trocar.',
           CategoriaAviso.reserva,
           rota: '/reserva/${r.id}',
         );
@@ -80,7 +77,7 @@ class RegrasProblemas {
         e.salvarReserva(r.copyWith(
           status: StatusReserva.precisaAcao,
           mensagemAcao:
-              'A ${base.nome} teve um problema. Escolha outra máquina ou horário.',
+              'A ${base.nome} $causa. Escolha outra máquina ou horário.',
           historico: [
             ...r.historico,
             e.linha('Precisa de ação: ${base.nome} indisponível e sem máquina equivalente livre'),
@@ -89,7 +86,7 @@ class RegrasProblemas {
         e.avisar(
           r.aptoId,
           'Sua reserva precisa de ação',
-          'A ${base.nome} teve um problema. Escolha outra máquina ou horário. Se nada for feito até as ${hora(r.inicio)}, a reserva será cancelada sem penalidade.',
+          'A ${base.nome} $causa. Escolha outra máquina ou horário. Se nada for feito até as ${hora(r.inicio)}, a reserva será cancelada sem penalidade.',
           CategoriaAviso.reserva,
           rota: '/reserva/${r.id}',
         );
@@ -98,13 +95,37 @@ class RegrasProblemas {
     return afetadas.length;
   }
 
+  /// Reservas agendadas da máquina que caem na parada até [ate], em ordem.
+  List<Reserva> reservasAfetadas(String maquinaId, DateTime? ate) {
+    final agora = e.agora;
+    return e.reservas.values
+        .where((r) =>
+            r.maquinaId == maquinaId &&
+            r.status == StatusReserva.agendada &&
+            r.fim.isAfter(agora) &&
+            (ate == null || r.inicio.isBefore(ate)))
+        .sortedBy<DateTime>((r) => r.inicio)
+        .toList();
+  }
+
+  /// Bloqueio curto (RN-12). Nunca melhora a situação da máquina: manutenção
+  /// e desativada continuam assim (senão ela voltaria sozinha ao serviço no
+  /// dia seguinte) e um bloqueio maior não é encurtado.
   void bloquear(String maquinaId, String motivo, DateTime ate) {
     final m = e.maquinaBase(maquinaId);
-    e.maquinas[maquinaId] = m.copyWith(
-      status: StatusMaquina.bloqueadaHoje,
-      motivoIndisponivel: motivo,
-      indisponivelAte: ate,
-    );
+    if (m.status == StatusMaquina.desativada) return;
+    if (m.status != StatusMaquina.disponivel && e.vale(3)) {
+      final atual = m.indisponivelAte;
+      if (atual == null || !atual.isBefore(ate)) return;
+    }
+    e.maquinas[maquinaId] = m.status == StatusMaquina.manutencao && e.vale(3)
+        // A previsão é antes do fim do bloqueio: adia, sem sair da manutenção.
+        ? m.copyWith(indisponivelAte: ate)
+        : m.copyWith(
+            status: StatusMaquina.bloqueadaHoje,
+            motivoIndisponivel: motivo,
+            indisponivelAte: ate,
+          );
     tratarReservasAfetadas(maquinaId, ate);
   }
 
@@ -225,7 +246,8 @@ class RegrasProblemas {
           'NAO_PERMITIDO', 'Essa reserva não pode mais ser alterada.');
     }
     final agora = e.agora;
-    final de = r.inicio.subtract(Duration(minutes: e.config.checkinAntesMin));
+    final de = r.inicio
+        .subtract(Duration(minutes: e.confirmarAntesMin(e.valeNaAcao(3))));
     if (agora.isBefore(de)) {
       throw AppErro('FORA_JANELA_CHECKIN',
           'Você pode confirmar o uso a partir das ${hora(de)}.');
@@ -248,6 +270,7 @@ class RegrasProblemas {
       throw AppErro('SLOT_OCUPADO',
           'A ${destino.nome} não está livre agora. Escolha outra.');
     }
+    if (e.valeNaAcao(3)) reservas.exigirMaquinaDesocupada(r, destino);
 
     // Dedução (6.7).
     final anterior = e.reservas.values
@@ -614,5 +637,27 @@ class RegrasProblemas {
       throw const AppErro('NAO_ENCONTRADO', 'Registro de roupa não encontrado.');
     }
     e.roupas[i] = e.roupas[i].copyWith(recolhidaEm: e.agora);
+  }
+
+  /// Baixa feita pela equipe (a roupa foi entregue ou guardada na portaria).
+  void darBaixaRoupa(String roupaId) {
+    final i = e.roupas.indexWhere((r) => r.id == roupaId);
+    if (i < 0) {
+      throw const AppErro('NAO_ENCONTRADO', 'Registro de roupa não encontrado.');
+    }
+    final r = e.roupas[i];
+    if (r.recolhida) {
+      throw const AppErro(
+          'NAO_PERMITIDO', 'Essa roupa já saiu da lista de retiradas.');
+    }
+    e.roupas[i] = r.copyWith(recolhidaEm: e.agora);
+    if (r.donoApto != null) {
+      e.avisar(
+        r.donoApto!,
+        'Sua roupa saiu da lista da lavanderia',
+        'O síndico deu baixa na roupa que saiu da ${r.maquinaNome} e estava em: ${r.localTexto}. Se não foi você que pegou, fale com ele.',
+        CategoriaAviso.roupa,
+      );
+    }
   }
 }

@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#F4F7FB",
     "theme_color": "#0D47A1",
-    "description": "Lavanderia do Condomínio Vision",
+    "description": "Reservas da lavanderia do condomínio, sem surpresas.",
     "orientation": "portrait-primary",
     "lang": "pt-BR",
     "prefer_related_applications": false,

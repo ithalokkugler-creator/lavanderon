@@ -3,10 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/texto.dart' show qtd;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
 import '../../widgets/base.dart';
+import '../../widgets/formulario.dart';
+import '../../widgets/kpi.dart';
 import '../equipe_widgets.dart';
 import '../sindico/sindico_shell.dart';
 import 'painel_plataforma.dart' show iconeAuditoria;
@@ -31,8 +34,13 @@ class _FichaCondominioTelaState extends ConsumerState<FichaCondominioTela> {
     final c = condos.value?.where((c) => c.id == widget.condoId).firstOrNull;
     if (c == null) {
       return PaginaSindico(titulo: 'Condomínio', filhos: [
-        if (condos.hasValue)
-          EstadoVazio(icone: Icons.search_off_rounded, titulo: 'Condomínio não encontrado', acao: 'Ver todos', onAcao: () => context.go('/plataforma/condominios')),
+        if (condos.hasError)
+          ErroAmigavel(erro: condos.error!, onTentar: () => ref.invalidate(condominiosPlataformaProvider))
+        else
+          CarregandoOuNada(
+            carregando: !condos.hasValue,
+            vazio: EstadoVazio(icone: Icons.search_off_rounded, titulo: 'Condomínio não encontrado', acao: 'Ver todos', onAcao: () => context.go('/plataforma/condominios')),
+          ),
       ]);
     }
     return PaginaSindico(
@@ -40,7 +48,7 @@ class _FichaCondominioTelaState extends ConsumerState<FichaCondominioTela> {
       subtitulo: '/c/${c.id} · criado em ${Fmt.dataLonga(c.criadoEm)}',
       acoes: [
         SeloSituacao(c),
-        const SizedBox(width: 8),
+        const SizedBox(width: Medidas.espacoP),
         FilledButton.tonalIcon(
           onPressed: () => entrarModoSuporte(context, ref, c.id, c.nome),
           icon: const Icon(Icons.support_agent_rounded),
@@ -63,7 +71,7 @@ class _FichaCondominioTelaState extends ConsumerState<FichaCondominioTela> {
             onSelectionChanged: (s) => setState(() => _aba = s.first),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: Medidas.espaco),
         switch (_aba) {
           _Aba.resumo => _Resumo(c),
           _Aba.equipe => PainelEquipe(condoId: c.id),
@@ -89,21 +97,21 @@ class _Resumo extends ConsumerWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (c.suspenso) ...[
         FaixaAlerta(cor: Cores.problema, icone: Icons.pause_circle_rounded, titulo: 'Suspenso', texto: c.mensagemSuspensao),
-        const SizedBox(height: 14),
+        const SizedBox(height: Medidas.espacoM),
       ],
-      LinhaResponsiva(filhos: [
+      GradeKpis([
         Kpi(valor: '${c.apartamentos}', rotulo: 'Apartamentos', icone: Icons.door_front_door_rounded, cor: Cores.marca),
-        Kpi(valor: '${c.moradores}', rotulo: 'Moradores', icone: Icons.people_alt_rounded, cor: Cores.livre, sub: c.pedidosAcesso > 0 ? '${c.pedidosAcesso} pedido(s)' : null),
-        Kpi(valor: '${c.lavadoras + c.secadoras}', rotulo: 'Máquinas', icone: Icons.local_laundry_service_rounded, cor: Cores.agua, sub: '${c.lavadoras} lav. + ${c.secadoras} sec.'),
-        Kpi(valor: '${c.reservasHoje}', rotulo: 'Reservas hoje', icone: Icons.event_available_rounded, cor: Cores.reservada, sub: c.ocorrenciasAbertas > 0 ? '${c.ocorrenciasAbertas} ocorrência(s)' : null),
+        Kpi(valor: '${c.moradores}', rotulo: 'Moradores', icone: Icons.people_alt_rounded, cor: Cores.livre, sub: c.pedidosAcesso > 0 ? qtd(c.pedidosAcesso, 'pedido') : null),
+        Kpi(valor: '${c.lavadoras + c.secadoras}', rotulo: 'Máquinas', icone: Icons.local_laundry_service_rounded, cor: Cores.aguaEscura, sub: '${c.lavadoras} lav. + ${c.secadoras} sec.'),
+        Kpi(valor: '${c.reservasHoje}', rotulo: 'Reservas hoje', icone: Icons.event_available_rounded, cor: Cores.reservada, sub: c.ocorrenciasAbertas > 0 ? qtd(c.ocorrenciasAbertas, 'ocorrência aberta', 'ocorrências abertas') : null),
       ]),
-      const SizedBox(height: 16),
+      const SizedBox(height: Medidas.espaco),
       CartaoLinkQr(
         titulo: 'Link dos moradores',
         texto: 'Para o cartaz da lavanderia e o grupo do prédio. Quem abre entra direto no ${c.nomeCurto}.',
         link: cfg.linkCondominio(c.id, c.chave),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: Medidas.espacoM),
       Wrap(spacing: 10, runSpacing: 10, children: [
         OutlinedButton.icon(
           onPressed: () => _editarDados(context, plataforma),
@@ -134,31 +142,22 @@ class _Resumo extends ConsumerWidget {
 
   Future<void> _editarDados(BuildContext context, PlataformaRepository plataforma) async {
     final nome = TextEditingController(text: c.nome), curto = TextEditingController(text: c.nomeCurto);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('Nome do condomínio'),
-        content: SizedBox(
-          width: 380,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: nome, decoration: const InputDecoration(labelText: 'Nome')),
-            const SizedBox(height: 10),
-            TextField(controller: curto, decoration: const InputDecoration(labelText: 'Nome curto')),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Salvar')),
-        ],
-      ),
+    final ok = await abrirFormulario<bool>(
+      context,
+      titulo: 'Nome do condomínio',
+      largura: 380,
+      campos: (_, _) => [
+        TextField(controller: nome, decoration: const InputDecoration(labelText: 'Nome')),
+        const SizedBox(height: 10),
+        TextField(controller: curto, decoration: const InputDecoration(labelText: 'Nome curto')),
+      ],
+      aoSalvar: () async {
+        if (nome.text.trim().isEmpty || curto.text.trim().isEmpty) throw const AppErro('NOME', 'Preencha o nome e o nome curto.');
+        await plataforma.atualizarDados(c.id, DadosCondominio(nome: nome.text, nomeCurto: curto.text));
+        return true;
+      },
     );
-    if (ok != true) return;
-    try {
-      await plataforma.atualizarDados(c.id, DadosCondominio(nome: nome.text, nomeCurto: curto.text));
-      if (context.mounted) mostrarSucesso(context, 'Nome atualizado.');
-    } catch (e) {
-      if (context.mounted) mostrarErro(context, e);
-    }
+    if (ok == true && context.mounted) mostrarSucesso(context, 'Nome atualizado.');
   }
 }
 
@@ -206,7 +205,7 @@ class _Regras extends ConsumerWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Regras e faixas do síndico', style: Theme.of(context).textTheme.titleMedium),
         const Text('O síndico só muda dentro da faixa. Cadeado = a CicloCerto decide. Mudanças aqui ficam na auditoria.', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
-        const SizedBox(height: 8),
+        const SizedBox(height: Medidas.espacoP),
         for (final campo in camposRegras)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -253,77 +252,59 @@ Future<(FaixaRegra?,)?> editarFaixa(BuildContext context, CampoRegra campo, Faix
   var travada = atual?.travada ?? false;
   final min = TextEditingController(text: '${atual?.min ?? campo.min}');
   final max = TextEditingController(text: '${atual?.max ?? campo.max}');
-  return showDialog<(FaixaRegra?,)>(
-    context: context,
-    builder: (d) => StatefulBuilder(
-      builder: (d, set) => AlertDialog(
-        title: Text('Faixa: ${campo.rotulo}'),
-        content: SizedBox(
-          width: 380,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('Limite do sistema: ${campo.formatar(campo.min)} a ${campo.formatar(campo.max)}.', style: const TextStyle(color: Cores.textoSuave)),
-            SwitchListTile(contentPadding: EdgeInsets.zero, value: livre, title: const Text('Sem faixa (síndico usa todo o limite)'), onChanged: (v) => set(() => livre = v)),
-            if (!livre) ...[
-              SwitchListTile(contentPadding: EdgeInsets.zero, value: travada, title: const Text('Travada (só a CicloCerto muda)'), onChanged: (v) => set(() => travada = v)),
-              if (!travada)
-                Row(children: [
-                  Expanded(child: TextField(controller: min, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Mínimo'))),
-                  const SizedBox(width: 12),
-                  Expanded(child: TextField(controller: max, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Máximo'))),
-                ]),
-            ],
+  return abrirFormulario<(FaixaRegra?,)>(
+    context,
+    titulo: 'Faixa: ${campo.rotulo}',
+    largura: 380,
+    campos: (_, set) => [
+      Text('Limite do sistema: ${campo.formatar(campo.min)} a ${campo.formatar(campo.max)}.', style: const TextStyle(color: Cores.textoSuave)),
+      SwitchListTile(contentPadding: EdgeInsets.zero, value: livre, title: const Text('Sem faixa (síndico usa todo o limite)'), onChanged: (v) => set(() => livre = v)),
+      if (!livre) ...[
+        SwitchListTile(contentPadding: EdgeInsets.zero, value: travada, title: const Text('Travada (só a CicloCerto muda)'), onChanged: (v) => set(() => travada = v)),
+        if (!travada)
+          Row(children: [
+            Expanded(child: TextField(controller: min, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Mínimo'))),
+            const SizedBox(width: Medidas.espacoM),
+            Expanded(child: TextField(controller: max, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], decoration: const InputDecoration(labelText: 'Máximo'))),
           ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () {
-              if (livre) return Navigator.pop(d, (null,));
-              final a = int.tryParse(min.text) ?? campo.min, b = int.tryParse(max.text) ?? campo.max;
-              Navigator.pop(d, (travada ? FaixaRegra(a, b, travada: true) : FaixaRegra(a, b),));
-            },
-            child: const Text('Salvar'),
-          ),
-        ],
-      ),
-    ),
+      ],
+    ],
+    aoSalvar: () {
+      if (livre) return (null,);
+      // Travada não usa a faixa: guarda a que já estava.
+      if (travada) return (FaixaRegra(atual?.min ?? campo.min, atual?.max ?? campo.max, travada: true),);
+      final a = _naFaixa(min.text, campo.min, campo.max, 'O mínimo'), b = _naFaixa(max.text, campo.min, campo.max, 'O máximo');
+      if (a > b) throw const AppErro('FAIXA', 'O mínimo não pode ser maior que o máximo.');
+      return (FaixaRegra(a, b),);
+    },
   );
 }
 
 /// Pede um número inteiro entre [min] e [max].
 Future<int?> pedirInteiro(BuildContext context, {required String titulo, String? ajuda, required int inicial, required int min, required int max}) {
   final t = TextEditingController(text: '$inicial');
-  return showDialog<int>(
-    context: context,
-    builder: (d) => AlertDialog(
-      title: Text(titulo),
-      content: SizedBox(
-        width: 360,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (ajuda != null) Text(ajuda, style: const TextStyle(color: Cores.textoSuave)),
-          const SizedBox(height: 10),
-          TextField(
-            controller: t,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: InputDecoration(helperText: 'De $min a $max'),
-          ),
-        ]),
+  return abrirFormulario<int>(
+    context,
+    titulo: titulo,
+    largura: 360,
+    campos: (_, _) => [
+      if (ajuda != null) ...[Text(ajuda, style: const TextStyle(color: Cores.textoSuave)), const SizedBox(height: 10)],
+      TextField(
+        controller: t,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: InputDecoration(helperText: 'De $min a $max'),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancelar')),
-        FilledButton(
-          onPressed: () {
-            final v = int.tryParse(t.text);
-            if (v == null || v < min || v > max) return;
-            Navigator.pop(d, v);
-          },
-          child: const Text('Salvar'),
-        ),
-      ],
-    ),
+    ],
+    aoSalvar: () => _naFaixa(t.text, min, max),
   );
+}
+
+int _naFaixa(String texto, int min, int max, [String oQue = 'O valor']) {
+  final v = int.tryParse(texto);
+  if (v == null || v < min || v > max) throw AppErro('FAIXA', '$oQue precisa ser um número de $min a $max.');
+  return v;
 }
 
 // ─────────────────────────── Situação ───────────────────────────
@@ -346,14 +327,17 @@ class _Situacao extends ConsumerWidget {
                 : 'Para condomínio sem pagamento. A lavanderia fecha com a sua mensagem, as reservas futuras são canceladas e o síndico não consegue reabrir. Nada se perde.',
             style: const TextStyle(color: Cores.textoSuave),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: Medidas.espacoM),
           if (c.suspenso)
             BotaoAcao(
               rotulo: 'Reativar',
               icone: Icons.play_circle_rounded,
               expandir: false,
               sucesso: 'Condomínio reativado.',
-              onPressed: () => plataforma.mudarSituacao(c.id, SituacaoCondominio.ativo),
+              onPressed: () async {
+                await plataforma.mudarSituacao(c.id, SituacaoCondominio.ativo);
+                return true;
+              },
             )
           else
             BotaoAcao(
@@ -366,12 +350,12 @@ class _Situacao extends ConsumerWidget {
             ),
         ]),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: Medidas.espacoM),
       CartaoBase(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Começar do zero', style: Theme.of(context).textTheme.titleMedium),
           const Text('Apaga reservas, ocorrências e moradores cadastrados depois da criação e começa a fila de novo com a estrutura e as regras de hoje. Para piloto que deu errado.', style: TextStyle(color: Cores.textoSuave)),
-          const SizedBox(height: 12),
+          const SizedBox(height: Medidas.espacoM),
           BotaoAcao(
             rotulo: 'Começar do zero…',
             icone: Icons.restart_alt_rounded,
@@ -379,20 +363,21 @@ class _Situacao extends ConsumerWidget {
             expandir: false,
             onPressed: () async {
               final ok = await confirmar(context, titulo: 'Começar ${c.nome} do zero?', texto: 'Tudo o que aconteceu até agora some para os moradores. Não dá para desfazer.', sim: 'Começar do zero', perigo: true);
-              if (!ok) return;
+              if (!ok) return false;
               await plataforma.reiniciarFila(c.id);
               if (context.mounted) mostrarSucesso(context, 'Fila reiniciada.');
+              return true;
             },
           ),
         ]),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: Medidas.espacoM),
       CartaoBase(
         corBorda: Cores.problema.withValues(alpha: 0.4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Excluir', style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Cores.problema)),
           const Text('Some da plataforma. Antes, exporte os dados que quiser guardar.', style: TextStyle(color: Cores.textoSuave)),
-          const SizedBox(height: 12),
+          const SizedBox(height: Medidas.espacoM),
           BotaoAcao(
             rotulo: 'Excluir condomínio…',
             icone: Icons.delete_forever_rounded,
@@ -406,20 +391,22 @@ class _Situacao extends ConsumerWidget {
     ]);
   }
 
-  Future<void> _suspender(BuildContext context, PlataformaRepository plataforma) async {
+  /// `false` se desistiu.
+  Future<bool> _suspender(BuildContext context, PlataformaRepository plataforma) async {
     final impacto = await plataforma.impactoSuspensao(c.id);
-    if (!context.mounted) return;
+    if (!context.mounted) return false;
     final msg = TextEditingController(text: 'Lavanderia suspensa. Fale com a administração do condomínio.');
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
+        scrollable: true,
         title: Text('Suspender ${c.nome}?'),
         content: SizedBox(
           width: 420,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(impacto == 0 ? 'Nenhuma reserva futura será cancelada.' : '$impacto reserva(s) futura(s) serão canceladas (quem está usando agora termina normalmente).',
+            Text(impacto == 0 ? 'Nenhuma reserva futura será cancelada.' : '${qtd(impacto, 'reserva futura será cancelada', 'reservas futuras serão canceladas')} (quem está usando agora termina normalmente).',
                 style: const TextStyle(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 12),
+            const SizedBox(height: Medidas.espacoM),
             TextField(controller: msg, maxLines: 3, decoration: const InputDecoration(labelText: 'Mensagem para os moradores')),
           ]),
         ),
@@ -429,45 +416,37 @@ class _Situacao extends ConsumerWidget {
         ],
       ),
     );
-    if (ok != true) return;
-    try {
-      final n = await plataforma.mudarSituacao(c.id, SituacaoCondominio.suspenso, mensagem: msg.text);
-      if (context.mounted) mostrarSucesso(context, 'Suspenso. $n reserva(s) canceladas.');
-    } catch (e) {
-      if (context.mounted) mostrarErro(context, e);
-    }
+    if (ok != true) return false;
+    final n = await plataforma.mudarSituacao(c.id, SituacaoCondominio.suspenso, mensagem: msg.text);
+    if (context.mounted) mostrarSucesso(context, n == 0 ? 'Suspenso. Não havia reserva para cancelar.' : 'Suspenso. ${qtd(n, 'reserva cancelada', 'reservas canceladas')}.');
+    return true;
   }
 
-  Future<void> _excluir(BuildContext context, PlataformaRepository plataforma) async {
+  /// `false` se desistiu.
+  Future<bool> _excluir(BuildContext context, PlataformaRepository plataforma) async {
     final t = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Text('Excluir ${c.nome}?'),
-        content: SizedBox(
-          width: 400,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('Não dá para desfazer. Para confirmar, digite o código: ${c.id}'),
-            const SizedBox(height: 10),
-            TextField(controller: t, autofocus: true, decoration: const InputDecoration(labelText: 'Código')),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Voltar')),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: Cores.problema), onPressed: () => Navigator.pop(d, t.text.trim() == c.id), child: const Text('Excluir')),
-        ],
-      ),
+    final ok = await abrirFormulario<bool>(
+      context,
+      titulo: 'Excluir ${c.nome}?',
+      salvar: 'Excluir',
+      perigo: true,
+      campos: (_, _) => [
+        Text('Não dá para desfazer. Para confirmar, digite o código: ${c.id}'),
+        const SizedBox(height: 10),
+        TextField(controller: t, autofocus: true, decoration: const InputDecoration(labelText: 'Código')),
+      ],
+      aoSalvar: () async {
+        if (t.text.trim() != c.id) throw AppErro('CODIGO', 'O código não confere. Digite exatamente: ${c.id}');
+        await plataforma.excluirCondominio(c.id);
+        return true;
+      },
     );
-    if (ok != true) return;
-    try {
-      await plataforma.excluirCondominio(c.id);
-      if (context.mounted) {
-        mostrarSucesso(context, '${c.nome} excluído.');
-        context.go('/plataforma/condominios');
-      }
-    } catch (e) {
-      if (context.mounted) mostrarErro(context, e);
+    if (ok != true) return false;
+    if (context.mounted) {
+      mostrarSucesso(context, '${c.nome} excluído.');
+      context.go('/plataforma/condominios');
     }
+    return true;
   }
 }
 
@@ -504,7 +483,7 @@ class LinhaAuditoria extends StatelessWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(r.detalhe, style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text(
+              TextoPartes(
                 [r.autor, ?condominio, '${Fmt.dataCurta(r.quando)}, ${Fmt.hora(r.quando)}'].join(' · '),
                 style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5),
               ),

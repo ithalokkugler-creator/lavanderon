@@ -11,3 +11,12 @@ String normalizarTexto(String s) {
   }
   return b.toString().trim().replaceAll(RegExp(r'\s+'), ' ');
 }
+
+/// Quantidade com o texto no singular ou no plural certo: `qtd(1, 'reserva')`
+/// → "1 reserva", `qtd(3, 'reserva')` → "3 reservas". Quando o plural não é só
+/// um "s" a mais (ou quando a frase toda muda), passe os dois textos:
+/// `qtd(n, 'linha não entrou', 'linhas não entraram')`.
+///
+/// É a única função de plural do projeto: nada de "reserva(s)" nas telas.
+String qtd(int n, String um, [String? varios]) =>
+    '$n ${n == 1 ? um : varios ?? '${um}s'}';

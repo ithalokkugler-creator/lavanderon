@@ -18,6 +18,7 @@ import '../ui/tema/tema.dart';
 import '../ui/widgets/logo.dart';
 import 'app.dart';
 import 'providers.dart';
+import 'router.dart';
 
 /// `--dart-define=AMBIENTE=nuvem`: a interface completa do CicloCerto,
 /// compartilhada entre aparelhos pelo Firestore (plano gratuito).
@@ -103,6 +104,24 @@ class _Conexao {
   /// (síndico). `null` em aparelho de morador.
   final FirestorePlataformaRepository? plataforma;
 
+  /// Tela pedida no endereço (só na primeira abertura).
+  String? rota;
+
+  /// Quem já estava neste aparelho (morador ou tablet da lavanderia).
+  late final InicioSessao inicio = _lembrar();
+
+  InicioSessao _lembrar() {
+    // Entrar como equipe libera o tablet e esquece o morador anterior.
+    if (membro != null) {
+      MemoriaSessao.apagar();
+      return const InicioSessao();
+    }
+    final r = restaurarSessao(MemoriaSessao.ler(),
+        condoId: repo.condoId, epoca: repo.epoca, morador: repo.moradorPorId);
+    if (!r.entrou) MemoriaSessao.apagar();
+    return r;
+  }
+
   void fechar() {
     plataforma?.dispose();
     repo.dispose();
@@ -134,8 +153,10 @@ _LinkConvite? _conviteDoLink() {
 
 /// `--dart-define=EMULADOR=true`: usa os emuladores locais do Firebase
 /// (Auth 9099, Firestore 8080), para testar sem tocar no projeto real.
-/// Ver config/firebase.emulador.json.
+/// Ver config/firebase.emulador.json. Porta 8080 ocupada neste computador:
+/// `--dart-define=EMULADOR_FIRESTORE=8085` (e a mesma no emulador).
 const _emulador = bool.fromEnvironment('EMULADOR');
+const _portaEmulador = int.fromEnvironment('EMULADOR_FIRESTORE', defaultValue: 8080);
 
 Future<FirebaseApp> _iniciar([String? nome]) async {
   if (_emulador) {
@@ -144,7 +165,7 @@ Future<FirebaseApp> _iniciar([String? nome]) async {
     final n = 'ciclocerto-${nome ?? 'principal'}';
     await prepararAuthLocal(_opcoes, nome: n);
     final app = Firebase.app(n);
-    FirebaseFirestore.instanceFor(app: app).useFirestoreEmulator('127.0.0.1', 8080);
+    FirebaseFirestore.instanceFor(app: app).useFirestoreEmulator('127.0.0.1', _portaEmulador);
     return app;
   }
   return nome == null
@@ -285,7 +306,7 @@ AppErro _erroAuth(FirebaseAuthException e) => switch (e.code) {
         const AppErro('DESATIVADO', 'Esta conta foi desativada.'),
       'network-request-failed' => const AppErro(
           'SEM_CONEXAO', 'Sem internet. Verifique a conexão e tente de novo.'),
-      _ => AppErro('LOGIN_INVALIDO', 'Não foi possível entrar (${e.code}).'),
+      _ => AppErro('LOGIN_INVALIDO', 'Não deu para entrar agora. Tente de novo em alguns minutos.'),
     };
 
 class AppNuvem extends StatefulWidget {
@@ -297,6 +318,10 @@ class AppNuvem extends StatefulWidget {
 class _AppNuvemState extends State<AppNuvem> {
   _Endereco? _endereco = _descobrir();
   _LinkConvite? _convite = _conviteDoLink();
+
+  /// Tela do endereço (o QR de uma máquina, a página recarregada). Lida já,
+  /// antes que a tela "carregando" troque o endereço.
+  String? _rota = rotaDoLink(Uri.base);
   Future<_Conexao>? _futuro;
   _Conexao? _atual;
   StreamSubscription<void>? _subReinicio;
@@ -332,6 +357,8 @@ class _AppNuvemState extends State<AppNuvem> {
     }
     _subReinicio?.cancel();
     _subReinicio = c.repo.reiniciado.listen((_) => _reconectar());
+    c.rota = _rota;
+    _rota = null;
     final velho = _atual;
     _atual = c;
     if (velho != null) {
@@ -363,6 +390,7 @@ class _AppNuvemState extends State<AppNuvem> {
 
   Future<void> _esquecerCondominio() async {
     apagarLocal(_chaveGuardada);
+    MemoriaSessao.apagar();
     final auth = FirebaseAuth.instanceFor(app: await _firebase());
     if (auth.currentUser?.isAnonymous == false) await auth.signOut();
     if (!mounted) return;
@@ -433,6 +461,10 @@ class _AppNuvemState extends State<AppNuvem> {
               plataformaRepositoryProvider.overrideWithValue(c.plataforma),
               contaEquipeProvider.overrideWithValue(_ContaNuvem(this, c)),
               membroInicialProvider.overrideWithValue(c.membro),
+              memoriaSessaoProvider.overrideWithValue(
+                  MemoriaSessao(c.repo.condoId, epoca: c.repo.epoca)),
+              inicioSessaoProvider.overrideWithValue(c.inicio),
+              if (c.rota != null) rotaInicialProvider.overrideWithValue(c.rota!),
             ],
             child: const LavanderonApp(),
           );
@@ -447,9 +479,11 @@ class _AppNuvemState extends State<AppNuvem> {
           );
         }
         return _TelaCarregando(
-          erro: snap.hasError
-              ? (erro is AppErro ? erro.mensagem : '$erro')
-              : null,
+          erro: switch (erro) {
+            null => null,
+            AppErro() => erro.mensagem,
+            _ => 'Não deu para abrir a lavanderia. Confira a internet e tente de novo.',
+          },
           onTentar: _reconectar,
           onTrocar: _esquecerCondominio,
         );
@@ -554,32 +588,71 @@ class _Moldura extends StatelessWidget {
       );
 }
 
-class _TelaCarregando extends StatelessWidget {
+class _TelaCarregando extends StatefulWidget {
   const _TelaCarregando({this.erro, required this.onTentar, required this.onTrocar});
   final String? erro;
   final VoidCallback onTentar;
   final VoidCallback onTrocar;
   @override
+  State<_TelaCarregando> createState() => _TelaCarregandoState();
+}
+
+class _TelaCarregandoState extends State<_TelaCarregando> {
+  /// Tenta sozinho de tempos em tempos: o tablet da parede pode ligar antes
+  /// da internet do prédio voltar e não tem ninguém para tocar no botão.
+  Timer? _denovo;
+
+  /// No tablet da lavanderia ninguém troca de condomínio por aqui.
+  final _tablet = MemoriaSessao.ler()?.tablet ?? false;
+
+  void _agendar() {
+    _denovo?.cancel();
+    _denovo = widget.erro == null
+        ? null
+        : Timer(const Duration(seconds: 30), widget.onTentar);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _agendar();
+  }
+
+  @override
+  void didUpdateWidget(_TelaCarregando velho) {
+    super.didUpdateWidget(velho);
+    if (velho.erro != widget.erro) _agendar();
+  }
+
+  @override
+  void dispose() {
+    _denovo?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => _Moldura(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const LogoCicloCerto(altura: 40),
           const SizedBox(height: 28),
-          if (erro != null) ...[
+          if (widget.erro != null) ...[
             const Text('Não foi possível abrir a lavanderia.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
             const SizedBox(height: 8),
-            Text(erro!,
+            Text(widget.erro!,
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Cores.textoSuave)),
             const SizedBox(height: 18),
             FilledButton.icon(
-              onPressed: onTentar,
+              onPressed: widget.onTentar,
               icon: const Icon(Icons.refresh_rounded),
               label: const Text('Tentar de novo'),
             ),
-            const SizedBox(height: 6),
-            TextButton(onPressed: onTrocar, child: const Text('Trocar de condomínio')),
+            if (!_tablet) ...[
+              const SizedBox(height: 6),
+              TextButton(onPressed: widget.onTrocar, child: const Text('Trocar de condomínio')),
+            ],
           ] else ...[
             const SizedBox(
                 width: 28,

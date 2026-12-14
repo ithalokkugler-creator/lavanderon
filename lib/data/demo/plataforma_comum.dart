@@ -42,7 +42,7 @@ ResumoCondominio resumoDoEstado(
     secadoras:
         e.maquinas.values.where((m) => m.tipo == TipoMaquina.secadora).length,
     ocorrenciasAbertas:
-        e.ocorrencias.where((o) => o.status == StatusOcorrencia.aberta).length,
+        e.ocorrencias.where((o) => o.aberta).length,
     pedidosAcesso: e.pedidos.length,
     reservasHoje: e.reservas.values
         .where((r) => hoje(r.inicio) && r.status != StatusReserva.cancelada)

@@ -564,8 +564,9 @@ void popularSeedVision(EstadoDemo e) {
       'Hoje, 19:00. Você pode confirmar o uso a partir das 18:50.',
       CategoriaAviso.reserva, t(0, 17, 55),
       lido: false, rota: '/reserva/${rLav4.id}');
-  aviso('302', 'Dedetização no sábado, 08:00–12:00',
-      'A lavanderia fica fechada para a dedetização das áreas comuns no sábado, das 08:00 às 12:00.',
+  final sabado = sabadoDaDedetizacao(agora);
+  aviso('302', 'Dedetização no sábado, $sabado',
+      'A lavanderia fica fechada para a dedetização das áreas comuns no sábado, $sabado, das 08:00 às 12:00.',
       CategoriaAviso.sindico, t(-1, 10, 0),
       lido: false);
   aviso('302', 'Secadora 5 em manutenção',
@@ -615,7 +616,6 @@ void popularSeedVision(EstadoDemo e) {
     ..add('lembrete:${rLav6.id}')
     ..add('lembrete:${rLav3.id}');
 
-  e.moradorAtualId = null;
   e.ultimoTick = dataComo(
       agora, agora.year, agora.month, agora.day, agora.hour, agora.minute);
 }

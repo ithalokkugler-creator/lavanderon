@@ -1,4 +1,5 @@
 import 'maquina.dart';
+import 'unset.dart';
 
 enum PrioridadeNoticia { informativo, importante, urgente }
 
@@ -12,8 +13,9 @@ class Noticia {
     required this.publicadaEm,
     this.fixada = false,
     this.autor = 'Síndico',
-    this.leituras = 0,
-    this.lida = false,
+    this.leitores = const {},
+    this.leiturasAnonimas = 0,
+    this.lidaPorTodos = false,
     this.editadaEm,
   });
 
@@ -31,8 +33,24 @@ class Noticia {
   final DateTime publicadaEm;
   final bool fixada;
   final String autor;
-  final int leituras;
-  final bool lida;
+
+  /// Ids dos moradores que já abriram o comunicado.
+  final Set<String> leitores;
+
+  /// Leituras antigas, de quando a ação ainda não dizia quem leu.
+  final int leiturasAnonimas;
+
+  /// Até a versão 1.0, quem abria primeiro marcava como lida para todos.
+  /// Esses comunicados continuam assim: depois de atualizar o app, um urgente
+  /// de semanas atrás não volta ao alto da tela de todo mundo.
+  final bool lidaPorTodos;
+
+  /// Quantas pessoas leram.
+  int get leituras => leiturasAnonimas + leitores.length;
+
+  /// "Lida" depende de quem está vendo: o alerta some só para quem abriu.
+  bool lidaPor(String? moradorId) =>
+      moradorId != null && (lidaPorTodos || leitores.contains(moradorId));
 
   Noticia copyWith({
     String? titulo,
@@ -40,8 +58,9 @@ class Noticia {
     String? corpo,
     PrioridadeNoticia? prioridade,
     bool? fixada,
-    int? leituras,
-    bool? lida,
+    Set<String>? leitores,
+    int? leiturasAnonimas,
+    bool? lidaPorTodos,
     DateTime? editadaEm,
   }) =>
       Noticia(
@@ -54,8 +73,9 @@ class Noticia {
         publicadaEm: publicadaEm,
         fixada: fixada ?? this.fixada,
         autor: autor,
-        leituras: leituras ?? this.leituras,
-        lida: lida ?? this.lida,
+        leitores: leitores ?? this.leitores,
+        leiturasAnonimas: leiturasAnonimas ?? this.leiturasAnonimas,
+        lidaPorTodos: lidaPorTodos ?? this.lidaPorTodos,
       );
 }
 
@@ -107,7 +127,7 @@ class Sugestao {
     required this.categoria,
     this.status = StatusSugestao.recebida,
     this.votos = 0,
-    this.votadaPorMim = false,
+    this.votantes = const {},
     this.resposta,
     required this.aptoAutor,
     required this.criadaEm,
@@ -119,16 +139,22 @@ class Sugestao {
   final String categoria;
   final StatusSugestao status;
   final int votos;
-  final bool votadaPorMim;
+
+  /// Ids dos moradores que votaram (preenchido na leitura).
+  final Set<String> votantes;
   final String? resposta;
   final String aptoAutor;
   final DateTime criadaEm;
 
+  /// O voto depende de quem está vendo.
+  bool votadaPor(String? moradorId) =>
+      moradorId != null && votantes.contains(moradorId);
+
   Sugestao copyWith({
     StatusSugestao? status,
     int? votos,
-    bool? votadaPorMim,
-    String? resposta,
+    Set<String>? votantes,
+    Object? resposta = kUnset,
   }) =>
       Sugestao(
         id: id,
@@ -137,8 +163,8 @@ class Sugestao {
         categoria: categoria,
         status: status ?? this.status,
         votos: votos ?? this.votos,
-        votadaPorMim: votadaPorMim ?? this.votadaPorMim,
-        resposta: resposta ?? this.resposta,
+        votantes: votantes ?? this.votantes,
+        resposta: escolher<String>(resposta, this.resposta),
         aptoAutor: aptoAutor,
         criadaEm: criadaEm,
       );

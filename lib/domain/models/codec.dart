@@ -276,8 +276,9 @@ Mapa noticiaParaMapa(Noticia n) => _sem({
       'em': dtMs(n.publicadaEm),
       if (n.fixada) 'fixada': true,
       'autor': n.autor,
-      if (n.leituras != 0) 'leituras': n.leituras,
-      if (n.lida) 'lida': true,
+      if (n.leiturasAnonimas != 0) 'leituras': n.leiturasAnonimas,
+      if (n.lidaPorTodos) 'lida': true,
+      if (n.leitores.isNotEmpty) 'leitores': n.leitores.toList(),
       'editada': dtMs(n.editadaEm),
     });
 
@@ -291,8 +292,9 @@ Noticia noticiaDeMapa(Mapa m) => Noticia(
       publicadaEm: dtLerObrig(m['em']),
       fixada: m['fixada'] as bool? ?? false,
       autor: m['autor'] as String? ?? 'Síndico',
-      leituras: _int(m['leituras']) ?? 0,
-      lida: m['lida'] as bool? ?? false,
+      leiturasAnonimas: _int(m['leituras']) ?? 0,
+      lidaPorTodos: m['lida'] as bool? ?? false,
+      leitores: {..._strs(m['leitores'])},
       editadaEm: dtLer(m['editada']),
     );
 

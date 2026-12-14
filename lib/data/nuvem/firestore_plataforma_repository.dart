@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/texto.dart';
 import '../../domain/app_erro.dart';
 import '../../domain/lavanderon_repository.dart';
 import '../../domain/models/models.dart';
@@ -146,6 +147,8 @@ class FirestorePlataformaRepository implements PlataformaRepository {
         'permission-denied' =>
           const AppErro('SEM_PERMISSAO', 'Você não tem permissão para isso.'),
         'not-found' => const AppErro('NAO_ENCONTRADO', 'Não encontrado.'),
+        'unavailable' => const AppErro('SEM_CONEXAO',
+            'Sem conexão com o servidor. Verifique a internet e tente de novo.'),
         _ => AppErro('SEM_CONEXAO',
             'Não foi possível falar com o servidor (${e.code}). Verifique a internet e tente de novo.'),
       };
@@ -163,6 +166,14 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       throw _erro(e);
     }
   }
+
+  /// [_tentar] para quem grava. Sem internet, o Firestore guarda a gravação e
+  /// espera a rede voltar, sem erro nenhum: a janela ficava girando e a
+  /// mudança aparecia sozinha depois. Uma leitura no servidor avisa na hora.
+  Future<T> _gravando<T>(Future<T> Function() f) => _tentar(() async {
+        await _geral.get(const GetOptions(source: Source.server));
+        return f();
+      });
 
   /// Um documento estragado não derruba a lista inteira (fica de fora).
   static T? _semErro<T>(T Function() f) {
@@ -382,7 +393,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
           await _motor(codigo);
         } catch (_) {}
         await registrar('condominio.criar',
-            'Criou ${d.nome} (${d.apartamentos.length} apartamentos, ${d.maquinas.length} máquinas)',
+            'Criou ${d.nome} (${qtd(d.apartamentos.length, 'apartamento')}, ${qtd(d.maquinas.length, 'máquina')})',
             condoId: codigo);
         if (dados.sindico != null) {
           await convidar(codigo, dados.sindico!, nomeCondominio: d.nome);
@@ -412,7 +423,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
           case SituacaoCondominio.suspenso:
             final n = await m.suspender(mensagem ?? '');
             await registrar('condominio.suspender',
-                'Suspendeu $nome: "$mensagem" ($n reservas canceladas)',
+                'Suspendeu $nome: "$mensagem" (${qtd(n, 'reserva cancelada', 'reservas canceladas')})',
                 condoId: condoId);
             return n;
           case SituacaoCondominio.ativo:
@@ -423,7 +434,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       });
 
   @override
-  Future<String> trocarChave(String condoId) => _tentar(() async {
+  Future<String> trocarChave(String condoId) => _gravando(() async {
         final nova = NuvemLavanderonRepository.idAleatorio(12);
         await _db.doc('condominios/$condoId/privado/acesso').update({'chave': nova});
         _condo(condoId).chave = nova;
@@ -435,7 +446,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       });
 
   @override
-  Future<void> reiniciarFila(String condoId) => _tentar(() async {
+  Future<void> reiniciarFila(String condoId) => _gravando(() async {
         final m = await _motor(condoId);
         final meta = (await _db.doc('nuvem/$condoId').get()).data();
         final epoca = meta?['epoca'] as String?;
@@ -469,7 +480,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       });
 
   @override
-  Future<void> excluirCondominio(String condoId) => _tentar(() async {
+  Future<void> excluirCondominio(String condoId) => _gravando(() async {
         _exigirDono();
         if (condoId == _atual.condoId) {
           throw const AppErro('NAO_PERMITIDO',
@@ -536,6 +547,11 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       ligar: () => _vigiar(condoId));
 
   @override
+  Stream<String?> chaveAcesso(String condoId) => _viva(
+      () => _condos[condoId]?.chave,
+      ligar: () => _vigiar(condoId));
+
+  @override
   Stream<List<Convite>> convites(String condoId) => _viva(
       () => List.of(_condos[condoId]?.convites ?? const <Convite>[]),
       ligar: () => _vigiar(condoId));
@@ -543,7 +559,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
   @override
   Future<String> convidar(String condoId, NovoConvite convite,
           {MembroEquipe? por, String? nomeCondominio}) =>
-      _tentar(() async {
+      _gravando(() async {
         if (por != null) {
           final problema = problemaNaConcessao(por, convite.permissoes);
           if (problema != null) throw AppErro('SEM_PERMISSAO', problema);
@@ -582,7 +598,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
 
   @override
   Future<void> cancelarConvite(String condoId, String token, {MembroEquipe? por}) =>
-      _tentar(() async {
+      _gravando(() async {
         if (por != null && !por.pode(Permissoes.equipeGerenciar)) {
           throw const AppErro('SEM_PERMISSAO', 'Você não tem permissão para cuidar da equipe.');
         }
@@ -683,7 +699,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
   @override
   Future<void> atualizarMembro(String condoId, String uidMembro,
           {Set<String>? permissoes, bool? ativo, String? papel, MembroEquipe? por}) =>
-      _tentar(() async {
+      _gravando(() async {
         final ref = _db.doc('condominios/$condoId/membros/$uidMembro');
         final d = (await ref.get()).data();
         if (d == null) throw const AppErro('NAO_ENCONTRADO', 'Pessoa não encontrada.');
@@ -746,7 +762,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       });
 
   @override
-  Future<String> executar(PedidoTarefa pedido) => _tentar(() async {
+  Future<String> executar(PedidoTarefa pedido) => _gravando(() async {
         _exigirDono();
         final previa = itensDaTarefa(pedido, await _todosAbertos());
         final ref = _tarefasRef.doc();
@@ -777,7 +793,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
             .where((i) => i.aplicado || i.situacao == SituacaoItem.erro)
             .length;
         await registrar('tarefa.executar',
-            '${pedido.descricao}: $aplicados de $previstos aplicados (${pedido.escopo.rotulo.toLowerCase()})');
+            '${pedido.descricao}: $aplicados de ${qtd(previstos, 'condomínio')} (${pedido.escopo.rotulo.toLowerCase()})');
         return ref.id;
       });
 
@@ -786,7 +802,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
     _geralLigado = true;
     void erro(Object e) => debugPrint('CicloCerto: plataforma/geral: $e');
     _subs.add(_geral.snapshots().listen((s) {
-      _config = _configDe(s.data());
+      _config = ConfigPlataforma.fromMap(s.data());
       _avisar();
     }, onError: erro));
     if (!plataforma) return;
@@ -815,7 +831,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       }, ligar: _ligarGeral);
 
   @override
-  Future<String> desfazer(String tarefaId) => _tentar(() async {
+  Future<String> desfazer(String tarefaId) => _gravando(() async {
         _exigirDono();
         final ref = _tarefasRef.doc(tarefaId);
         final d = (await ref.get()).data();
@@ -947,7 +963,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       ligar: _ligarGeral);
 
   @override
-  Future<void> salvarModelo(ModeloRegras modelo) => _tentar(() async {
+  Future<void> salvarModelo(ModeloRegras modelo) => _gravando(() async {
         _exigirDono();
         if (modelo.nome.trim().isEmpty) {
           throw const AppErro('NAO_PERMITIDO', 'Dê um nome ao modelo.');
@@ -965,7 +981,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
       });
 
   @override
-  Future<void> apagarModelo(String id) => _tentar(() async {
+  Future<void> apagarModelo(String id) => _gravando(() async {
         _exigirDono();
         final m = _modelos.firstWhereOrNull((m) => m.id == id);
         if (id == _modeloPadrao.id || (m?.padrao ?? false)) {
@@ -1024,26 +1040,10 @@ class FirestorePlataformaRepository implements PlataformaRepository {
     }
   }
 
-  static ConfigPlataforma _configDe(Map<String, dynamic>? d) {
-    const p = ConfigPlataforma();
-    String texto(String k, String padrao) {
-      final v = d?[k];
-      return v is String && v.trim().isNotEmpty ? v : padrao;
-    }
-
-    return ConfigPlataforma(
-      enderecoSite: texto('enderecoSite', p.enderecoSite),
-      whatsappSuporte: texto('whatsappSuporte', p.whatsappSuporte),
-      emailSuporte: texto('emailSuporte', p.emailSuporte),
-      versaoMinima: texto('versaoMinima', p.versaoMinima),
-      avisoGeral: d?['avisoGeral'] as String? ?? '',
-    );
-  }
-
   Future<ConfigPlataforma> _configAtual() async {
     if (_geralLigado) return _config;
     try {
-      return _config = _configDe((await _geral.get()).data());
+      return _config = ConfigPlataforma.fromMap((await _geral.get()).data());
     } catch (_) {
       return _config;
     }
@@ -1053,7 +1053,7 @@ class FirestorePlataformaRepository implements PlataformaRepository {
   Stream<ConfigPlataforma> config() => _viva(() => _config, ligar: _ligarGeral);
 
   @override
-  Future<void> atualizarConfig(ConfigPlataforma config) => _tentar(() async {
+  Future<void> atualizarConfig(ConfigPlataforma config) => _gravando(() async {
         _exigirDono();
         if (!RegExp(r'^https?://').hasMatch(config.enderecoSite.trim())) {
           throw const AppErro('NAO_PERMITIDO', 'O endereço do site começa com https://');

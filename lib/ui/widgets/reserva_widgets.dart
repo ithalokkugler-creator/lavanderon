@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import '../dominio.dart';
 import '../estado.dart';
@@ -35,6 +36,9 @@ Reserva? reservaEmFoco(List<Reserva> lista, DateTime agora) {
 }
 
 /// Cartão principal: cronômetro durante o uso, ou próxima reserva com "Confirmar uso".
+///
+/// [agora] pode ser a hora com minuto inteiro: durante o uso, o cartão segue
+/// sozinho o relógio de segundos.
 class CartaoReservaFoco extends ConsumerWidget {
   const CartaoReservaFoco({super.key, required this.reserva, required this.agora, this.onDetalhes, this.grande = false});
   final Reserva reserva;
@@ -45,7 +49,7 @@ class CartaoReservaFoco extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ctx = ref.watch(contextoAcaoProvider);
-    if (reserva.status == StatusReserva.emUso) return CartaoCronometro(reserva: reserva, agora: agora, ctx: ctx, onDetalhes: onDetalhes, grande: grande);
+    if (reserva.status == StatusReserva.emUso) return CartaoCronometro(reserva: reserva, agora: ref.watch(agoraProvider).value ?? agora, ctx: ctx, onDetalhes: onDetalhes, grande: grande);
     if (reserva.status == StatusReserva.precisaAcao) return _CartaoPrecisaAcao(reserva: reserva, ctx: ctx, agora: agora);
     return _CartaoProxima(reserva: reserva, agora: agora, ctx: ctx, onDetalhes: onDetalhes);
   }
@@ -71,30 +75,26 @@ class CartaoCronometro extends ConsumerWidget {
 
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: pronta ? const [Color(0xFF00838F), Color(0xFF00A3A3)] : const [Color(0xFF0D47A1), Color(0xFF1E6FD9)],
-        ),
-        borderRadius: BorderRadius.circular(Medidas.raio + 4),
-        boxShadow: [BoxShadow(color: cor.withValues(alpha: 0.25), blurRadius: 24, offset: const Offset(0, 10))],
+        gradient: pronta ? Cores.degradePronta : Cores.degradeUso,
+        borderRadius: BorderRadius.circular(Medidas.raio),
+        boxShadow: Medidas.sombra(cor),
       ),
-      padding: EdgeInsets.all(grande ? 26 : 20),
+      padding: EdgeInsets.all(grande ? Medidas.espacoG : Medidas.espaco),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Icon(pronta ? Icons.notifications_active_rounded : Icons.timer_rounded, color: Colors.white),
-          const SizedBox(width: 8),
+          const SizedBox(width: Medidas.espacoP),
           Expanded(
             child: Text(pronta ? 'Sua roupa está pronta!' : 'Em uso · ${reserva.maquinaNome}',
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
           ),
           if (onDetalhes != null)
-            IconButton(onPressed: onDetalhes, icon: const Icon(Icons.open_in_new_rounded, color: Colors.white70, size: 20), tooltip: 'Detalhes'),
+            IconButton(onPressed: onDetalhes, icon: const Icon(Icons.open_in_new_rounded, color: Cores.claroSuave, size: 20), tooltip: 'Detalhes'),
         ]),
         const SizedBox(height: 10),
         if (cr != null && !pronta) ...[
           Text(Fmt.cronometro(restante!), style: t.displayMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w900, fontFeatures: const [FontFeature.tabularFigures()], height: 1)),
-          const SizedBox(height: 12),
+          const SizedBox(height: Medidas.espacoM),
           ClipRRect(
             borderRadius: BorderRadius.circular(99),
             child: LinearProgressIndicator(
@@ -105,8 +105,8 @@ class CartaoCronometro extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 10),
-          Text('${cr.programa == null ? '' : '${cr.programa} · '}pronta às ${Fmt.hora(cr.terminaEm)}',
-              style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
+          TextoPartes('${cr.programa == null ? '' : '${cr.programa} · '}pronta às ${Fmt.hora(cr.terminaEm)}',
+              style: const TextStyle(color: Cores.claroSuave, fontWeight: FontWeight.w700)),
         ] else if (pronta) ...[
           Text('Retire da ${reserva.maquinaNome}', style: t.headlineSmall?.copyWith(color: Colors.white)),
           const SizedBox(height: 6),
@@ -115,9 +115,9 @@ class CartaoCronometro extends ConsumerWidget {
             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
           ),
         ] else
-          const Text('Uso confirmado.', style: TextStyle(color: Colors.white70)),
+          const Text('Uso confirmado.', style: TextStyle(color: Cores.claroSuave)),
         if (ctx != null) ...[
-          const SizedBox(height: 18),
+          const SizedBox(height: Medidas.espaco),
           Wrap(spacing: 10, runSpacing: 10, children: [
             if (!pronta && cr != null)
               _BotaoClaro(
@@ -148,9 +148,9 @@ class _BotaoClaro extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: forte ? Colors.white : Colors.white.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(Medidas.raioPequeno),
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(Medidas.raioPequeno),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
@@ -175,44 +175,49 @@ class _CartaoProxima extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final cfg = ref.watch(configProvider).value;
     final toler = cfg?.toleranciaMin ?? 15;
-    final podeConfirmar = reserva.podeConfirmar(agora, antesMin: cfg?.checkinAntesMin ?? 10, toleranciaMin: toler);
+    final podeConfirmar = reserva.podeConfirmar(agora, antesMin: cfg?.confirmarAntesMin ?? 10, toleranciaMin: toler);
     final limite = reserva.limiteConfirmacao(toler);
+    // Apartamento suspenso não confirma o uso: o botão só daria erro.
+    final suspenso = ctx != null && !ref.watch(aptoAtivoProvider);
     final t = Theme.of(context).textTheme;
+    final par = reserva.comboId == null
+        ? null
+        : (ref.watch(reservasDoAptoProvider(reserva.aptoId)).value ?? const <Reserva>[])
+            .where((x) => x.comboId == reserva.comboId && x.id != reserva.id && x.status == StatusReserva.agendada)
+            .firstOrNull;
+    final ciclo = reserva.duracaoPrevistaMin == null ? null : [?reserva.programaPrevisto, Fmt.minutos(reserva.duracaoPrevistaMin!)].join(' ');
+    final quando = Fmt.relativo(reserva.inicio, agora);
+    const apagado = TextStyle(color: Cores.textoSuave, fontSize: 13, height: 1.35, fontWeight: FontWeight.w700);
     return CartaoBase(
       onTap: onDetalhes,
       corBorda: podeConfirmar ? Cores.marca : null,
-      padding: const EdgeInsets.all(20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: [
-          Text(podeConfirmar ? 'É AGORA' : 'SUA PRÓXIMA RESERVA',
-              style: TextStyle(fontSize: 12, letterSpacing: 1.2, fontWeight: FontWeight.w900, color: podeConfirmar ? Cores.marca : Cores.textoSuave)),
-          Selo(cor: Cores.reservada, icone: Icons.schedule_rounded, texto: reserva.inicio.isAfter(agora) ? 'começa ${Fmt.relativo(reserva.inicio, agora)}' : 'começou ${Fmt.relativo(reserva.inicio, agora)}'),
-        ]),
-        const SizedBox(height: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TituloComEtiqueta(
+          titulo: Text(podeConfirmar ? 'É AGORA' : 'SUA PRÓXIMA RESERVA',
+              style: TextStyle(fontSize: 12, letterSpacing: 1, fontWeight: FontWeight.w900, color: podeConfirmar ? Cores.marca : Cores.textoSuave)),
+          etiqueta: Selo(cor: Cores.reservada, icone: Icons.schedule_rounded, texto: reserva.inicio.isAfter(agora) ? quando : 'começou $quando'),
+        ),
+        const SizedBox(height: Medidas.espacoP),
         Row(children: [
-          IconeMaquina(reserva.tipo, tamanho: 50),
-          const SizedBox(width: 14),
+          IconeMaquina(reserva.tipo, tamanho: 44),
+          const SizedBox(width: Medidas.espacoM),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(reserva.maquinaNome, style: t.titleLarge),
-              Text(Fmt.intervalo(reserva.inicio, reserva.fim, agora), style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700)),
-              if (reserva.duracaoPrevistaMin != null)
-                Text('Ciclo ${reserva.programaPrevisto != null ? '${reserva.programaPrevisto} · ' : ''}${Fmt.minutos(reserva.duracaoPrevistaMin!)}', style: const TextStyle(color: Cores.textoSuave, fontSize: 13)),
-              if (reserva.comboId != null)
-                for (final par in (ref.watch(reservasDoAptoProvider(reserva.aptoId)).value ?? const <Reserva>[])
-                    .where((x) => x.comboId == reserva.comboId && x.id != reserva.id && x.status == StatusReserva.agendada))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Row(children: [
-                      const Icon(Icons.dry_rounded, size: 16, color: Color(0xFF00838F)),
-                      const SizedBox(width: 4),
-                      Flexible(child: Text('Depois: ${par.maquinaNome} às ${Fmt.hora(par.inicio)}', style: const TextStyle(color: Color(0xFF00838F), fontWeight: FontWeight.w800, fontSize: 13))),
-                    ]),
-                  ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(reserva.maquinaNome, style: t.titleLarge?.copyWith(height: 1.2)),
+              TextoPartes('${Fmt.intervalo(reserva.inicio, reserva.fim, agora)}${ciclo == null ? '' : ' · $ciclo'}', style: apagado.copyWith(fontSize: 14)),
+              if (par != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Row(children: [
+                    IconeTipo(par.tipo, tamanho: 16, cor: Cores.aguaEscura),
+                    const SizedBox(width: 4),
+                    Flexible(child: Text('Depois: ${par.maquinaNome} às ${Fmt.hora(par.inicio)}', style: const TextStyle(color: Cores.aguaEscura, fontWeight: FontWeight.w800, fontSize: 13))),
+                  ]),
+                ),
             ]),
           ),
         ]),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoP),
         // Tolerância: sem confirmação até o limite, a reserva é perdida.
         reserva.status == StatusReserva.agendada && podeConfirmar && agora.isAfter(reserva.inicio)
             ? FaixaAlerta(
@@ -224,12 +229,15 @@ class _CartaoProxima extends ConsumerWidget {
             : Row(children: [
                 const Icon(Icons.timer_outlined, size: 18, color: Cores.textoSuave),
                 const SizedBox(width: 6),
-                Expanded(child: Text('Confirme o uso até ${Fmt.hora(limite)} ($toler min de tolerância) ou a reserva é perdida.', style: const TextStyle(color: Cores.textoSuave, fontSize: 13, fontWeight: FontWeight.w600))),
+                Expanded(child: Text('Confirme até ${Fmt.hora(limite)} ou a reserva é perdida.', style: apagado)),
               ]),
-        if (ctx != null && podeConfirmar) ...[
-          const SizedBox(height: 16),
+        if (suspenso) ...[
+          const SizedBox(height: Medidas.espacoM),
+          const FaixaAlerta(cor: Cores.problema, icone: Icons.block_rounded, titulo: 'Seu acesso está suspenso', texto: 'Enquanto estiver assim, não dá para confirmar o uso. Fale com o síndico.'),
+        ] else if (ctx != null && podeConfirmar) ...[
+          const SizedBox(height: Medidas.espacoM),
           BotaoAcao(rotulo: 'Confirmar uso', icone: Icons.play_circle_fill_rounded, onPressed: () async => fluxoConfirmarUso(context, ref, reserva, ctx!)),
-          const SizedBox(height: 8),
+          const SizedBox(height: Medidas.espacoP),
           BotaoAcao(
             rotulo: 'A máquina está ocupada',
             icone: Icons.swap_horiz_rounded,
@@ -237,21 +245,25 @@ class _CartaoProxima extends ConsumerWidget {
             onPressed: () async => fluxoMaquinaOcupada(context, ref, reserva, ctx!),
           ),
         ] else if (ctx != null) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
           _ComecarAntes(reserva: reserva, ctx: ctx!),
         ],
         if (ctx != null && onDetalhes != null) ...[
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
+          const SizedBox(height: Medidas.espacoP),
+          OutlinedButton(
             onPressed: onDetalhes,
             style: OutlinedButton.styleFrom(
               foregroundColor: Cores.marca,
-              minimumSize: const Size.fromHeight(52),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              minimumSize: const Size.fromHeight(Medidas.alvo),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               side: BorderSide(color: Cores.marca.withValues(alpha: 0.45), width: 1.5),
+              textStyle: GoogleFonts.nunito(fontSize: 14, fontWeight: FontWeight.w800),
             ),
-            icon: const Icon(Icons.edit_calendar_rounded),
-            label: const Text('Editar agendamento ou relatar problema', textAlign: TextAlign.center),
+            child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(Icons.edit_calendar_rounded, size: 18),
+              SizedBox(width: 6),
+              Flexible(child: RotuloBotao('Editar agendamento ou relatar problema')),
+            ]),
           ),
         ],
       ]),
@@ -267,30 +279,20 @@ class _ComecarAntes extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final maqId = ref.watch(antecipavelProvider(reserva.id)).value;
+    Widget linha(IconData icone, Color cor, String texto) => Row(children: [
+          Icon(icone, size: 18, color: cor),
+          const SizedBox(width: 6),
+          Expanded(child: Text(texto, style: TextStyle(color: cor, fontSize: 13, height: 1.35, fontWeight: FontWeight.w800))),
+        ]);
     if (maqId == null) {
-      return Text('A máquina não está livre agora. Você poderá confirmar o uso a partir das ${Fmt.hora(reserva.inicio.subtract(Duration(minutes: ref.watch(configProvider).value?.checkinAntesMin ?? 10)))}.',
-          style: const TextStyle(color: Cores.textoSuave, fontSize: 13.5));
+      final antes = ref.watch(configProvider).value?.confirmarAntesMin ?? 10;
+      return linha(Icons.hourglass_empty_rounded, Cores.textoSuave, 'Máquina ocupada agora. Dá para confirmar a partir das ${Fmt.hora(reserva.inicio.subtract(Duration(minutes: antes)))}.');
     }
     final outra = maqId != reserva.maquinaId;
     final nome = (ref.watch(maquinasProvider).value ?? const <Maquina>[]).where((m) => m.id == maqId).firstOrNull?.nome ?? 'máquina';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: Cores.fundoDe(Cores.livre), borderRadius: BorderRadius.circular(14)),
-        child: Row(children: [
-          const Icon(Icons.bolt_rounded, color: Cores.livre),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              outra
-                  ? 'A ${reserva.maquinaNome} está ocupada, mas a $nome está livre agora. Quer começar nela sem esperar?'
-                  : 'A $nome está livre agora. Não precisa esperar o horário: comece já.',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ]),
-      ),
-      const SizedBox(height: 10),
+      linha(Icons.bolt_rounded, Cores.livre, outra ? 'Ela está ocupada, mas a $nome está livre: comece nela sem esperar.' : 'Já está livre: comece sem esperar o horário.'),
+      const SizedBox(height: Medidas.espacoP),
       BotaoAcao(
         rotulo: outra ? 'Começar agora na $nome' : 'Começar agora',
         icone: Icons.play_circle_fill_rounded,
@@ -310,21 +312,20 @@ class _CartaoPrecisaAcao extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => CartaoBase(
         cor: Cores.fundoDe(Cores.problema),
         corBorda: Cores.problema.withValues(alpha: 0.4),
-        padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Row(children: [
             Icon(Icons.priority_high_rounded, color: Cores.problema),
-            SizedBox(width: 8),
+            SizedBox(width: Medidas.espacoP),
             Text('SUA RESERVA PRECISA DE AÇÃO', style: TextStyle(fontSize: 12, letterSpacing: 1.1, fontWeight: FontWeight.w900, color: Cores.problema)),
           ]),
           const SizedBox(height: 10),
-          Text('${reserva.maquinaNome} · ${Fmt.intervalo(reserva.inicio, reserva.fim, agora)}', style: Theme.of(context).textTheme.titleMedium),
+          TextoPartes('${reserva.maquinaNome} · ${Fmt.intervalo(reserva.inicio, reserva.fim, agora)}', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(reserva.mensagemAcao ?? 'A máquina teve um problema. Escolha outra máquina ou horário.', style: const TextStyle(fontWeight: FontWeight.w600)),
           if (ctx != null) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: Medidas.espacoM),
             BotaoAcao(rotulo: 'Escolher outra máquina', icone: Icons.swap_horiz_rounded, cor: Cores.problema, onPressed: () async => fluxoTrocar(context, ref, reserva, ctx!)),
-            const SizedBox(height: 8),
+            const SizedBox(height: Medidas.espacoP),
             BotaoAcao(rotulo: 'Cancelar sem penalidade', estilo: EstiloBotao.texto, onPressed: () async => fluxoCancelar(context, ref, reserva, ctx!)),
           ],
         ]),
@@ -333,28 +334,44 @@ class _CartaoPrecisaAcao extends ConsumerWidget {
 
 /// Linha compacta de reserva (listas e histórico).
 class LinhaReserva extends StatelessWidget {
-  const LinhaReserva({super.key, required this.reserva, required this.agora, this.onTap, this.mostrarApto = false});
+  const LinhaReserva({super.key, required this.reserva, required this.agora, this.onTap, this.onCancelar, this.mostrarApto = false});
   final Reserva reserva;
   final DateTime agora;
   final VoidCallback? onTap;
   final bool mostrarApto;
+
+  /// Cancelar direto da lista, sem abrir os detalhes.
+  final VoidCallback? onCancelar;
   @override
   Widget build(BuildContext context) {
     final (txt, cor, ic) = visualReserva(reserva.status);
-    return CartaoBase(
-      onTap: onTap,
-      padding: const EdgeInsets.all(14),
-      child: Row(children: [
-        IconeMaquina(reserva.tipo, cor: cor, tamanho: 42),
-        const SizedBox(width: 12),
+    final linha = Row(children: [
+        IconeMaquina(reserva.tipo, cor: cor, tamanho: 40),
+        const SizedBox(width: Medidas.espacoM),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(mostrarApto ? '${reserva.maquinaNome} · Ap ${reserva.aptoId}' : reserva.maquinaNome, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-            Text('${Fmt.intervalo(reserva.inicio, reserva.fim, agora)} · ${reserva.criadaPorNome}', style: const TextStyle(color: Cores.textoSuave, fontSize: 13)),
+            TextoPartes(mostrarApto ? '${reserva.maquinaNome} · Ap ${reserva.aptoId}' : reserva.maquinaNome, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+            TextoPartes('${Fmt.intervalo(reserva.inicio, reserva.fim, agora)}\n${reserva.criadaPorNome}', style: const TextStyle(color: Cores.textoSuave, fontSize: 13)),
           ]),
         ),
-        Selo(cor: cor, texto: txt, icone: ic),
-      ]),
+        const SizedBox(width: Medidas.espacoP),
+        // Os textos têm a preferência; o selo quebra em duas linhas se faltar lugar.
+        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: Selo(cor: cor, texto: txt, icone: ic)),
+      ]);
+    return CartaoBase(
+      onTap: onTap,
+      padding: EdgeInsets.fromLTRB(14, 14, 14, onCancelar == null ? 14 : 4),
+      child: onCancelar == null
+          ? linha
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              linha,
+              const SizedBox(height: 6),
+              const Divider(height: 1),
+              Wrap(alignment: WrapAlignment.spaceBetween, children: [
+                TextButton(onPressed: onTap, child: const Text('Ver detalhes')),
+                TextButton(style: TextButton.styleFrom(foregroundColor: Cores.problema), onPressed: onCancelar, child: const Text('Cancelar reserva')),
+              ]),
+            ]),
     );
   }
 }

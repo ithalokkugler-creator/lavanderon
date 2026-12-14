@@ -8,6 +8,7 @@ import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../widgets/base.dart';
 import '../../widgets/logo.dart';
+import '../../widgets/mensagens.dart';
 
 class _Item {
   const _Item(this.rota, this.rotulo, this.icone);
@@ -33,14 +34,7 @@ class ShellPlataforma extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final largo = MediaQuery.sizeOf(context).width >= Medidas.breakDesktop;
-    Widget menu({bool fechar = false}) => LayoutBuilder(
-          builder: (context, c) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: c.maxHeight),
-              child: IntrinsicHeight(child: _menu(context, ref, fechar)),
-            ),
-          ),
-        );
+    Widget menu({bool fechar = false}) => ColunaQueRola(rodape: _rodape(context, ref), child: _menu(context, ref, fechar));
     if (largo) {
       return Scaffold(
         body: Row(children: [
@@ -49,13 +43,13 @@ class ShellPlataforma extends ConsumerWidget {
             decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: Cores.borda))),
             child: SafeArea(child: menu()),
           ),
-          Expanded(child: child),
+          Expanded(child: ComMensagens(child: child)),
         ]),
       );
     }
     return Scaffold(
       drawer: Drawer(backgroundColor: Colors.white, child: SafeArea(child: menu(fechar: true))),
-      body: child,
+      body: ComMensagens(child: child),
     );
   }
 
@@ -64,7 +58,6 @@ class ShellPlataforma extends ConsumerWidget {
       (rota == '/plataforma/condominios' && (local.startsWith('/plataforma/condominio/') || local == '/plataforma/novo'));
 
   Widget _menu(BuildContext context, WidgetRef ref, bool fechar) {
-    final sessao = ref.watch(sessaoProvider);
     final condos = ref.watch(condominiosPlataformaProvider).value ?? const [];
     final atencao = condos.where(precisaAtencao).length;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -89,10 +82,10 @@ class ShellPlataforma extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           child: Material(
             color: _ativo(i.rota) ? Cores.fundoDe(Cores.marca) : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(Medidas.raioPequeno),
             child: ListTile(
               dense: true,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Medidas.raioPequeno)),
               leading: Contador(i.rota.endsWith('painel') ? atencao : 0, child: Icon(i.icone, color: _ativo(i.rota) ? Cores.marca : Cores.textoSuave)),
               title: Text(i.rotulo, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: _ativo(i.rota) ? Cores.marca : Cores.texto)),
               onTap: () {
@@ -102,7 +95,12 @@ class ShellPlataforma extends ConsumerWidget {
             ),
           ),
         ),
-      const Spacer(),
+    ]);
+  }
+
+  Widget _rodape(BuildContext context, WidgetRef ref) {
+    final sessao = ref.watch(sessaoProvider);
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.all(14),
         child: CartaoBase(
@@ -171,7 +169,7 @@ class CartaoLinkQr extends StatelessWidget {
         child: Wrap(spacing: 18, runSpacing: 14, crossAxisAlignment: WrapCrossAlignment.center, children: [
           Container(
             padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: Cores.borda)),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(Medidas.raioPequeno), border: Border.all(color: Cores.borda)),
             child: QrImageView(data: link, size: tamanhoQr, padding: EdgeInsets.zero),
           ),
           ConstrainedBox(
@@ -179,9 +177,9 @@ class CartaoLinkQr extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(titulo, style: Theme.of(context).textTheme.titleMedium),
               if (texto != null) Text(texto!, style: const TextStyle(color: Cores.textoSuave, fontSize: 13)),
-              const SizedBox(height: 8),
+              const SizedBox(height: Medidas.espacoP),
               SelectableText(link, style: const TextStyle(fontWeight: FontWeight.w700, color: Cores.marca)),
-              const SizedBox(height: 8),
+              const SizedBox(height: Medidas.espacoP),
               OutlinedButton.icon(
                 onPressed: () => copiar(context, link, 'Link copiado.'),
                 icon: const Icon(Icons.copy_rounded, size: 18),

@@ -2,6 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/texto.dart' show normalizarTexto, qtd;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
@@ -36,7 +37,7 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
 
   @override
   Widget build(BuildContext context) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     final aptos = (ref.watch(apartamentosProvider).value ?? const <Apartamento>[]).where((a) => a.existe).toList();
     final moradores = ref.watch(moradoresProvider).value ?? const <Morador>[];
     final pedidos = ref.watch(pedidosAcessoProvider).value ?? const <PedidoAcesso>[];
@@ -44,25 +45,22 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
     final rotulo = {for (final a in aptos) a.id: a.rotulo};
     final porApto = groupBy(moradores, (Morador m) => m.aptoId);
 
-    final filtro = _busca.text.trim().toLowerCase();
+    final filtro = normalizarTexto(_busca.text);
     final visiveis = aptos.where((a) {
       if (filtro.isEmpty) return true;
-      if (a.rotulo.toLowerCase().contains(filtro)) return true;
-      return (porApto[a.id] ?? const []).any((m) => m.nome.toLowerCase().contains(filtro));
+      if (normalizarTexto(a.rotulo).contains(filtro)) return true;
+      return (porApto[a.id] ?? const []).any((m) => normalizarTexto(m.nome).contains(filtro));
     }).toList();
     final semNinguem = aptos.where((a) => (porApto[a.id] ?? const []).isEmpty).length;
 
     return PaginaSindico(
       titulo: 'Moradores',
-      subtitulo: '${moradores.length} moradores · ${aptos.length - semNinguem} de ${aptos.length} apartamentos com cadastro',
+      sobDemanda: true,
+      subtitulo: '${qtd(moradores.length, 'morador', 'moradores')} · ${aptos.length - semNinguem} de ${qtd(aptos.length, 'apartamento')} com cadastro',
       acoes: [
         OutlinedButton.icon(onPressed: () => _importar(context), icon: const Icon(Icons.upload_file_rounded), label: const Text('Colar planilha')),
+        FilledButton.icon(onPressed: () => _cadastrar(context), icon: const Icon(Icons.person_add_alt_1_rounded), label: const Text('Cadastrar morador')),
       ],
-      fab: FloatingActionButton.extended(
-        onPressed: () => _cadastrar(context),
-        icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: const Text('Cadastrar morador'),
-      ),
       filhos: [
         TituloSecao('Pedidos de acesso${pedidos.isEmpty ? '' : ' (${pedidos.length})'}'),
         if (pedidos.isEmpty)
@@ -70,7 +68,7 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
         else
           for (final p in pedidos)
             Padding(
-              padding: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
               child: CartaoBase(
                 child: Wrap(
                   spacing: 10,
@@ -81,8 +79,8 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
                     ConstrainedBox(
                       constraints: const BoxConstraints(minWidth: 220, maxWidth: 460),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('${p.nome} · Ap ${rotulo[p.aptoId] ?? p.aptoId}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-                        Text('Pediu ${Fmt.relativo(p.em, agora)}${p.obs != null ? ' · "${p.obs}"' : ''}', style: const TextStyle(color: Cores.textoSuave)),
+                        TextoPartes('${p.nome} · Ap ${rotulo[p.aptoId] ?? p.aptoId}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+                        TextoPartes('Pediu ${Fmt.relativo(p.em, agora)}${p.obs != null ? ' · "${p.obs}"' : ''}', style: const TextStyle(color: Cores.textoSuave)),
                         if ((porApto[p.aptoId] ?? const []).isNotEmpty)
                           Text('Já cadastrados no apartamento: ${porApto[p.aptoId]!.map((m) => m.nome).join(', ')}', style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
                       ]),
@@ -107,21 +105,25 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
                 ),
               ),
             ),
-        const SizedBox(height: 14),
+        const SizedBox(height: Medidas.espacoM),
         const TituloSecao('Por apartamento'),
         TextField(
           controller: _busca,
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Buscar apartamento ou nome'),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         if (visiveis.isEmpty)
           const EstadoVazio(icone: Icons.search_off_rounded, titulo: 'Nada encontrado')
         else
-          CartaoBase(
+          // Em blocos, para montar só os que estão na tela.
+          for (final bloco in visiveis.slices(12))
+          Padding(
+            padding: const EdgeInsets.only(bottom: Medidas.espacoP),
+            child: CartaoBase(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Column(children: [
-              for (final a in visiveis.take(filtro.isEmpty ? 400 : visiveis.length))
+              for (final a in bloco)
                 _LinhaApto(
                   apto: a,
                   moradores: porApto[a.id] ?? const [],
@@ -132,9 +134,8 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
                     if (ok) await _acao(() => repo.removerMorador(m.id), '${m.nome} removido.');
                   },
                 ),
-            ]),
+            ])),
           ),
-        const SizedBox(height: 90),
       ],
     );
   }
@@ -145,15 +146,16 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
     await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
+        scrollable: true,
         title: const Text('Cadastrar morador'),
         content: SizedBox(
           width: 380,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Text('A pessoa entra com o apartamento e este primeiro nome.', style: TextStyle(color: Cores.textoSuave)),
-            const SizedBox(height: 14),
-            TextField(controller: a, autofocus: apto == null, decoration: const InputDecoration(labelText: 'Apartamento')),
+            const SizedBox(height: Medidas.espacoM),
+            TextField(controller: a, autofocus: apto == null, maxLength: 20, decoration: const InputDecoration(labelText: 'Apartamento', counterText: '')),
             const SizedBox(height: 10),
-            TextField(controller: n, autofocus: apto != null, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Primeiro nome')),
+            TextField(controller: n, autofocus: apto != null, maxLength: 40, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Primeiro nome', counterText: '')),
           ]),
         ),
         actions: [
@@ -165,6 +167,7 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
               final m = await ref.read(lavanderonRepositoryProvider).cadastrarMorador(a.text, n.text);
               if (c.mounted) Navigator.pop(c);
               if (context.mounted) mostrarSucesso(context, '${m.nome} cadastrado.');
+              return true;
             },
           ),
         ],
@@ -180,7 +183,7 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
         title: const Text('Corrigir o nome'),
         content: SizedBox(
           width: 360,
-          child: TextField(controller: n, autofocus: true, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Primeiro nome')),
+          child: TextField(controller: n, autofocus: true, maxLength: 40, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Primeiro nome', counterText: '')),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancelar')),
@@ -190,6 +193,7 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
             onPressed: () async {
               await ref.read(lavanderonRepositoryProvider).editarMorador(m.id, n.text);
               if (c.mounted) Navigator.pop(c);
+              return true;
             },
             sucesso: 'Nome atualizado.',
           ),
@@ -205,13 +209,14 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
+          scrollable: true,
           title: const Text('Colar planilha de moradores'),
           content: SizedBox(
             width: 480,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Text('Uma pessoa por linha: apartamento e primeiro nome, separados por ponto e vírgula. Colunas copiadas do Excel ou do Google Planilhas também funcionam.', style: TextStyle(color: Cores.textoSuave)),
-                const SizedBox(height: 12),
+                const SizedBox(height: Medidas.espacoM),
                 TextField(
                   controller: t,
                   minLines: 6,
@@ -219,11 +224,11 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
                   decoration: const InputDecoration(hintText: '302;Maria\n302;João\n410;Carlos', alignLabelWithHint: true),
                 ),
                 if (res != null) ...[
-                  const SizedBox(height: 12),
-                  Text('${res!.adicionados} ${res!.adicionados == 1 ? 'morador cadastrado' : 'moradores cadastrados'}.', style: const TextStyle(fontWeight: FontWeight.w800, color: Cores.livre)),
+                  const SizedBox(height: Medidas.espacoM),
+                  Text('${qtd(res!.adicionados, 'morador cadastrado', 'moradores cadastrados')}.', style: const TextStyle(fontWeight: FontWeight.w800, color: Cores.livre)),
                   if (res!.ignorados.isNotEmpty) ...[
                     const SizedBox(height: 6),
-                    Text('${res!.ignorados.length} linhas não entraram:', style: const TextStyle(fontWeight: FontWeight.w800, color: Cores.problema)),
+                    Text('${qtd(res!.ignorados.length, 'linha não entrou', 'linhas não entraram')}:', style: const TextStyle(fontWeight: FontWeight.w800, color: Cores.problema)),
                     for (final l in res!.ignorados.take(30)) Text('• $l', style: const TextStyle(fontSize: 12.5)),
                     if (res!.ignorados.length > 30) Text('… e mais ${res!.ignorados.length - 30}.', style: const TextStyle(fontSize: 12.5)),
                   ],
@@ -239,7 +244,8 @@ class _MoradoresState extends ConsumerState<MoradoresSindicoTela> {
                 expandir: false,
                 onPressed: () async {
                   final r = await ref.read(lavanderonRepositoryProvider).importarMoradores(t.text);
-                  set(() => res = r);
+                  if (c.mounted) set(() => res = r);
+                  return true;
                 },
               ),
           ],
@@ -259,15 +265,19 @@ class _LinhaApto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
         child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
           SizedBox(
             width: 82,
             child: Text('Ap ${apto.rotulo}', style: TextStyle(fontWeight: FontWeight.w900, color: apto.ativo ? Cores.texto : Cores.problema)),
           ),
           Expanded(
-            child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (moradores.isEmpty) const Text('ninguém cadastrado', style: TextStyle(color: Cores.textoFraco, fontWeight: FontWeight.w600)),
+            child: GrupoChips(children: [
+              if (moradores.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text('ninguém cadastrado', style: TextStyle(color: Cores.textoFraco, fontWeight: FontWeight.w600)),
+                ),
               for (final m in moradores)
                 InputChip(
                   label: Text(m.nome),

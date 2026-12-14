@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:collection/collection.dart';
 
+import '../../core/texto.dart';
 import '../../domain/app_erro.dart';
 import '../../domain/lavanderon_repository.dart';
 import '../../domain/models/models.dart';
@@ -168,6 +169,7 @@ class DemoPlataformaRepository implements PlataformaRepository {
       criadoEm: criadoEm ?? _agora(),
     );
     c.escuta = c.motor.estado.mudancas.stream.listen((_) => _avisar());
+    c.motor.fonteGeral = config;
     _condos[id] = c;
     return c;
   }
@@ -321,7 +323,7 @@ class DemoPlataformaRepository implements PlataformaRepository {
     final d = dados.definicao;
     _adicionar(codigo, d);
     _registrar('condominio.criar',
-        'Criou ${d.nome} (${d.apartamentos.length} apartamentos, ${d.maquinas.length} máquinas)',
+        'Criou ${d.nome} (${qtd(d.apartamentos.length, 'apartamento')}, ${qtd(d.maquinas.length, 'máquina')})',
         condoId: codigo);
     if (dados.sindico != null) {
       _criarConvite(codigo, dados.sindico!, autor);
@@ -352,7 +354,7 @@ class DemoPlataformaRepository implements PlataformaRepository {
       case SituacaoCondominio.suspenso:
         canceladas = await c.motor.suspender(mensagem ?? '');
         _registrar('condominio.suspender',
-            'Suspendeu ${c.motor.estado.nome}: "$mensagem" ($canceladas reservas canceladas)',
+            'Suspendeu ${c.motor.estado.nome}: "$mensagem" (${qtd(canceladas, 'reserva cancelada', 'reservas canceladas')})',
             condoId: condoId);
       case SituacaoCondominio.ativo:
         await c.motor.reativar();
@@ -401,6 +403,7 @@ class DemoPlataformaRepository implements PlataformaRepository {
       c.definicao = nova;
       c.motor = _fabrica(nova);
       c.escuta = c.motor.estado.mudancas.stream.listen((_) => _avisar());
+      c.motor.fonteGeral = config;
     }
     _registrar('condominio.reiniciar', 'Começou a fila de $nome do zero',
         condoId: condoId);
@@ -428,6 +431,10 @@ class DemoPlataformaRepository implements PlataformaRepository {
   Stream<List<MembroCondominio>> membros(String condoId) => _viva(() => [
         ...?_condos[condoId]?.membros.sortedBy<num>((m) => m.ativo ? 0 : 1),
       ]);
+
+  @override
+  Stream<String?> chaveAcesso(String condoId) =>
+      _viva(() => _condos[condoId]?.chave);
 
   @override
   Stream<List<Convite>> convites(String condoId) => _viva(() => [
@@ -600,7 +607,7 @@ class DemoPlataformaRepository implements PlataformaRepository {
     );
     _tarefas.add(tarefa);
     _registrar('tarefa.executar',
-        '${pedido.descricao}: ${tarefa.aplicados} de ${tarefa.previstos} aplicados (${pedido.escopo.rotulo.toLowerCase()})');
+        '${pedido.descricao}: ${tarefa.aplicados} de ${qtd(tarefa.previstos, 'condomínio')} (${pedido.escopo.rotulo.toLowerCase()})');
     _avisar();
     return id;
   }

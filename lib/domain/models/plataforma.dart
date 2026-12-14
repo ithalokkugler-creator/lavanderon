@@ -490,12 +490,31 @@ class ConfigPlataforma {
     this.avisoGeral = '',
   });
 
+  /// Documento `plataforma/geral`. Campo que falta ou está vazio fica com o
+  /// valor padrão.
+  static ConfigPlataforma fromMap(Map? m) {
+    const p = ConfigPlataforma();
+    String texto(String k, String padrao) {
+      final v = m?[k];
+      return v is String && v.trim().isNotEmpty ? v.trim() : padrao;
+    }
+
+    return ConfigPlataforma(
+      enderecoSite: texto('enderecoSite', p.enderecoSite),
+      whatsappSuporte: texto('whatsappSuporte', p.whatsappSuporte),
+      emailSuporte: texto('emailSuporte', p.emailSuporte),
+      versaoMinima: texto('versaoMinima', p.versaoMinima),
+      avisoGeral: texto('avisoGeral', p.avisoGeral),
+    );
+  }
+
   /// Endereço do app, base dos links e QR ("https://…web.app").
   final String enderecoSite;
   final String whatsappSuporte;
   final String emailSuporte;
 
-  /// Aparelhos com versão menor recarregam a página.
+  /// Aparelhos com versão menor mostram "Há uma versão nova" e recarregam
+  /// quando a pessoa toca (veja `versaoApp`).
   final String versaoMinima;
 
   /// Aviso mostrado em todos os condomínios (vazio = nenhum).

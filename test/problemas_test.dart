@@ -307,11 +307,11 @@ void main() {
       await repo.votarSugestao('s5', maria);
       var s = (await repo.sugestoes().first).firstWhere((s) => s.id == 's5');
       expect(s.votos, antes.votos + 1);
-      expect(s.votadaPorMim, isTrue);
+      expect(s.votadaPor(maria.id), isTrue);
       await repo.votarSugestao('s5', maria);
       s = (await repo.sugestoes().first).firstWhere((s) => s.id == 's5');
       expect(s.votos, antes.votos);
-      expect(s.votadaPorMim, isFalse);
+      expect(s.votadaPor(maria.id), isFalse);
     });
 
     test('avisos e notícias lidas', () async {
@@ -320,9 +320,10 @@ void main() {
       final naoLido = avisos.firstWhere((a) => !a.lido);
       await repo.marcarAvisoLido(naoLido.id);
       expect((await repo.avisos('302').first).where((a) => !a.lido).length, 2);
-      await repo.marcarNoticiaLida('n1');
+      final maria = await repo.entrar('302', 'Maria');
+      await repo.marcarNoticiaLida('n1', maria);
       final n = (await repo.noticias().first).firstWhere((n) => n.id == 'n1');
-      expect(n.lida, isTrue);
+      expect(n.lidaPor(maria.id), isTrue);
     });
 
     test('publicar comunicado urgente aparece fixado e avisa os apartamentos',

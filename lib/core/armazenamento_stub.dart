@@ -11,3 +11,5 @@ bool gravarLocal(String chave, String valor) {
 void apagarLocal(String chave) => _memoria.remove(chave);
 
 void trocarEndereco(String caminho) {}
+
+void recarregarPagina() {}

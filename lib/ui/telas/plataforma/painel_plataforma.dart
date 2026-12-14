@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/texto.dart' show qtd;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
 import '../../widgets/base.dart';
+import '../../widgets/kpi.dart';
 import '../sindico/sindico_shell.dart';
 import 'plataforma_shell.dart';
 
@@ -28,19 +30,19 @@ class PainelPlataformaTela extends ConsumerWidget {
         FilledButton.icon(onPressed: () => context.go('/plataforma/novo'), icon: const Icon(Icons.add_business_rounded), label: const Text('Novo condomínio')),
       ],
       filhos: [
-        LinhaResponsiva(filhos: [
-          Kpi(valor: '${ativos.length}', rotulo: 'Condomínios ativos', icone: Icons.apartment_rounded, cor: Cores.marca, sub: condos.length > ativos.length ? '${condos.length - ativos.length} suspenso(s)' : null),
-          Kpi(valor: '${soma((c) => c.apartamentos)}', rotulo: 'Apartamentos', icone: Icons.door_front_door_rounded, cor: Cores.agua, sub: carregando > 0 ? 'carregando $carregando condomínio(s)…' : null),
-          Kpi(valor: '${soma((c) => c.moradores)}', rotulo: 'Moradores cadastrados', icone: Icons.people_alt_rounded, cor: Cores.livre, sub: soma((c) => c.pedidosAcesso) > 0 ? '${soma((c) => c.pedidosAcesso)} pedido(s) de acesso' : null),
+        GradeKpis([
+          Kpi(valor: '${ativos.length}', rotulo: ativos.length == 1 ? 'Condomínio ativo' : 'Condomínios ativos', icone: Icons.apartment_rounded, cor: Cores.marca, sub: condos.length > ativos.length ? qtd(condos.length - ativos.length, 'suspenso') : null),
+          Kpi(valor: '${soma((c) => c.apartamentos)}', rotulo: 'Apartamentos', icone: Icons.door_front_door_rounded, cor: Cores.aguaEscura, sub: carregando > 0 ? 'carregando ${qtd(carregando, 'condomínio')}…' : null),
+          Kpi(valor: '${soma((c) => c.moradores)}', rotulo: 'Moradores cadastrados', icone: Icons.people_alt_rounded, cor: Cores.livre, sub: soma((c) => c.pedidosAcesso) > 0 ? qtd(soma((c) => c.pedidosAcesso), 'pedido de acesso', 'pedidos de acesso') : null),
           Kpi(valor: '${soma((c) => c.reservasHoje)}', rotulo: 'Reservas hoje', icone: Icons.event_available_rounded, cor: Cores.reservada),
         ]),
-        const SizedBox(height: 18),
+        const SizedBox(height: Medidas.espaco),
         LayoutBuilder(builder: (context, c) {
           final atencaoW = _Atencao(atencao, carregando: carregando);
           final atividades = _Atividades(registros.take(8).toList(), condos);
           return c.maxWidth >= 1000
-              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: atencaoW), const SizedBox(width: 18), Expanded(child: atividades)])
-              : Column(children: [atencaoW, const SizedBox(height: 18), atividades]);
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: atencaoW), const SizedBox(width: Medidas.espaco), Expanded(child: atividades)])
+              : Column(children: [atencaoW, const SizedBox(height: Medidas.espaco), atividades]);
         }),
       ],
     );
@@ -57,7 +59,7 @@ class _Atencao extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('Precisa de atenção', style: Theme.of(context).textTheme.titleMedium),
           const Text('Suspensos, sem equipe ou com ocorrências abertas.', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
-          const SizedBox(height: 8),
+          const SizedBox(height: Medidas.espacoP),
           if (condos.isEmpty && carregando > 0)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 18),
@@ -75,10 +77,10 @@ class _Atencao extends StatelessWidget {
                   color: c.suspenso ? Cores.problema : Cores.reservada,
                 ),
                 title: Text(c.nome, style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: Text([
+                subtitle: TextoPartes([
                   if (c.suspenso) 'Suspenso',
                   if (c.semEquipe) 'Sem síndico cadastrado${c.convitesPendentes > 0 ? ' (convite enviado)' : ''}',
-                  if (c.ocorrenciasAbertas > 0) '${c.ocorrenciasAbertas} ocorrência(s) aberta(s)',
+                  if (c.ocorrenciasAbertas > 0) qtd(c.ocorrenciasAbertas, 'ocorrência aberta', 'ocorrências abertas'),
                 ].join(' · ')),
                 trailing: const Icon(Icons.chevron_right),
               ),
@@ -98,6 +100,8 @@ class _Atividades extends StatelessWidget {
             Expanded(child: Text('Últimas atividades', style: Theme.of(context).textTheme.titleMedium)),
             TextButton(onPressed: () => context.go('/plataforma/auditoria'), child: const Text('Ver tudo')),
           ]),
+          if (registros.isEmpty)
+            const EstadoVazio(icone: Icons.history_rounded, titulo: 'Nada por aqui ainda', texto: 'O que você fizer na plataforma aparece nesta lista.'),
           for (final r in registros)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -107,7 +111,7 @@ class _Atividades extends StatelessWidget {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(r.detalhe, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    Text('${r.autor} · ${Fmt.dataCurta(r.quando)}, ${Fmt.hora(r.quando)}', style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
+                    TextoPartes('${r.autor} · ${Fmt.dataCurta(r.quando)}, ${Fmt.hora(r.quando)}', style: const TextStyle(color: Cores.textoSuave, fontSize: 12.5)),
                   ]),
                 ),
               ]),

@@ -21,6 +21,16 @@ final contextoAcaoProvider = Provider<ContextoAcao?>((ref) {
   return m == null ? null : ContextoAcao(m, OrigemAcao.app);
 });
 
+/// Confere, logo antes de gravar, se quem começou a ação ainda é quem está
+/// usando o aparelho (no tablet a sessão termina sozinha com janelas
+/// abertas). Lança [AppErro] se não for.
+void exigirMesmaPessoa(WidgetRef ref, ContextoAcao ctx) {
+  if (ref.read(contextoAcaoProvider)?.quem.id != ctx.quem.id) {
+    throw const AppErro('SESSAO_ENCERRADA',
+        'O tempo acabou e nada foi feito. Identifique-se de novo.');
+  }
+}
+
 /// Máquina onde uma reserva futura pode começar agora (ou null).
 /// Recalcula quando o estado das máquinas muda.
 final antecipavelProvider = FutureProvider.autoDispose.family<String?, String>((ref, reservaId) {

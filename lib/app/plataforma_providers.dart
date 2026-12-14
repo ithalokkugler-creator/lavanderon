@@ -18,6 +18,10 @@ final convitesProvider = StreamProvider.family<List<Convite>, String>(
     (ref, c) => ref.watch(plataformaRepositoryProvider)?.convites(c) ??
         Stream.value(const []));
 
+/// Chave do link do condomínio (`null` = ainda não chegou ou sem acesso).
+final chaveAcessoProvider = StreamProvider.family<String?, String>((ref, c) =>
+    ref.watch(plataformaRepositoryProvider)?.chaveAcesso(c) ?? Stream.value(null));
+
 final tarefasProvider = StreamProvider<List<TarefaEmMassa>>((ref) =>
     ref.watch(plataformaRepositoryProvider)?.tarefas() ?? Stream.value(const []));
 

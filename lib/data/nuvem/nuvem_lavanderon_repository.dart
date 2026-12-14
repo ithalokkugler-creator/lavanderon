@@ -4,9 +4,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/armazenamento.dart';
+import '../../core/versao.dart';
 import '../../domain/app_erro.dart';
 import '../../domain/lavanderon_repository.dart';
 import '../../domain/models/models.dart';
@@ -15,6 +17,9 @@ import '../demo/estado_demo.dart';
 import '../demo/foto_estado.dart';
 import '../demo/relogio_demo.dart';
 import '../demo/seed_definicao.dart';
+import 'acoes_fila.dart';
+import 'acoes_sem_resposta.dart';
+import 'monitor_conexao.dart';
 
 /// Relógio real na HORA DO CONDOMÍNIO. As datas do motor são "hora de
 /// parede" do condomínio guardada em objetos UTC: 14:00 em Manaus vira
@@ -94,6 +99,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     _relogio.fixo = ancora;
     _m = DemoLavanderonRepository(relogio: _relogio, vazio: true)
       ..idsDeterministicos = true;
+    _aplicador = AplicadorFila(_m);
     _ultimoT = ancora;
   }
 
@@ -153,6 +159,8 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   static AppErro _erroFirebase(FirebaseException e) => switch (e.code) {
         'permission-denied' => const AppErro('SEM_PERMISSAO',
             'Você não tem permissão para isso. Se acabou de mudar de conta, saia e entre de novo.'),
+        'unavailable' => const AppErro('SEM_CONEXAO',
+            'Sem conexão com o servidor. Verifique a internet e tente de novo.'),
         _ => AppErro('SEM_CONEXAO',
             'Não foi possível falar com o servidor (${e.code}). Verifique a internet e tente de novo.'),
       };
@@ -166,6 +174,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   /// Este aparelho grava fotos (equipe ou plataforma logada).
   bool podeGravarFoto;
   late final DemoLavanderonRepository _m;
+  late final AplicadorFila _aplicador;
   final String _cliente = idAleatorio(12);
 
   DocumentReference<Map<String, dynamic>> get _metaRef =>
@@ -174,6 +183,8 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       _metaRef.collection('epocas').doc(_epoca);
   CollectionReference<Map<String, dynamic>> get _acoesRef =>
       _epocaRef.collection('acoes');
+  DocumentReference<Map<String, dynamic>> _acaoRef(int n) =>
+      _acoesRef.doc(n.toString().padLeft(9, '0'));
   CollectionReference<Map<String, dynamic>> get _fotosRef =>
       _epocaRef.collection('fotos');
 
@@ -195,7 +206,10 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   final Map<int, Future<Object?>> _saidas = {};
   final Map<int, Completer<Future<Object?>>> _esperando = {};
 
-  String? _meuMoradorId;
+  late final _conexao = MonitorConexao(agora: () => _m.agoraAtual);
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _subGeral;
+  ConfigPlataforma _geral = const ConfigPlataforma();
+  final _mudouGeral = StreamController<void>.broadcast();
   final _reiniciado = StreamController<void>.broadcast();
   Timer? _timerCache;
   bool _vivo = false;
@@ -204,6 +218,11 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   Stream<void> get reiniciado => _reiniciado.stream;
 
   InfoCondominio get info => _m.estado.info;
+
+  /// Fila em uso (muda quando a plataforma começa o condomínio do zero).
+  String get epoca => _epoca;
+
+  Morador? moradorPorId(String id) => _m.moradorPorId(id);
 
   /// Estado local do condomínio (resumos e tarefas da Área da Plataforma).
   EstadoDemo get estado => _m.estado;
@@ -215,7 +234,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   Future<void> _carregarBase(int seqNuvem) async {
     if (_carregarCache(seqNuvem)) return;
     try {
-      await _carregarFoto();
+      await _carregarFoto(seqNuvem);
     } catch (e) {
       debugPrint('CicloCerto: foto não carregada ($e); reprocessando a fila.');
       _m.estado.limpar();
@@ -248,8 +267,12 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     }
   }
 
-  Future<void> _carregarFoto() async {
-    final q = await _fotosRef.orderBy('seq', descending: true).limit(1).get();
+  Future<void> _carregarFoto(int seqNuvem) async {
+    final q = await _fotosRef
+        .where('seq', isLessThanOrEqualTo: seqNuvem)
+        .orderBy('seq', descending: true)
+        .limit(1)
+        .get();
     if (q.docs.isEmpty) return;
     final d = q.docs.first;
     final f = d.data();
@@ -269,6 +292,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     _aplicadas = seq;
     _ultimoT = DateTime.fromMillisecondsSinceEpoch(tMs, isUtc: true);
     _relogio.fixo = _ultimoT;
+    _aplicador.guardarBase();
     _m.estadoRestaurado();
   }
 
@@ -278,12 +302,17 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     _timerCache = Timer(const Duration(seconds: 3), gravarCache);
   }
 
-  /// Grava agora o estado atual no aparelho (também chamado ao fechar).
+  /// Grava agora no aparelho o estado da última ação (também chamado ao
+  /// fechar). A rotina por minuto que correu depois dela fica de fora: ao
+  /// abrir de novo, ela é refeita junto com as ações que faltavam.
   void gravarCache() {
     _timerCache?.cancel();
-    if (!_vivo || _aplicadas == 0) return;
+    final base = _aplicador.base;
+    // Com uma ação desconhecida no meio, o estado daqui está errado: guardar
+    // faria o erro continuar mesmo depois de atualizar o app.
+    if (!_vivo || base == null || _aplicadas == 0 || _conexao.temAcaoDesconhecida) return;
     try {
-      final foto = FotoCompactada.de(estadoParaMapa(_m.estado));
+      final foto = FotoCompactada.de(estadoParaMapa(EstadoDemo(_relogio)..voltarPara(base)));
       final ok = gravarLocal(
           _chaveCache(condoId),
           jsonEncode({
@@ -304,7 +333,10 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   Future<void> _gravarFoto(int seq, DateTime t, Map<String, dynamic> estado) async {
     try {
       final foto = FotoCompactada.de(estado);
-      final ref = _fotosRef.doc(seq.toString().padLeft(9, '0'));
+      // A versão das regras vai no nome: uma foto de outra versão na mesma
+      // ação não impede a desta (fotos nunca são alteradas).
+      final ref = _fotosRef
+          .doc('${seq.toString().padLeft(9, '0')}-r$versaoRegras');
       final existente = await ref.get();
       if (existente.exists) {
         if (existente.data()?['hash'] != foto.hash) {
@@ -341,6 +373,24 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     final pronto = Completer<void>();
     _m.silenciarAvisos = true;
     _m.pausarNotificacoes = true;
+    _ouvirAcoes(pronto);
+    _subMeta = _metaRef.snapshots().listen((s) {
+      final ep = s.data()?['epoca'];
+      if (ep != null && ep != _epoca) {
+        apagarLocal(_chaveCache(condoId));
+        _reiniciado.add(null);
+      }
+    }, onError: (_) {});
+    await pronto.future;
+  }
+
+  /// Espera antes de ouvir de novo quando o servidor derruba a escuta.
+  static const _esperaInicial = Duration(seconds: 15);
+  static const _esperaMaxima = Duration(minutes: 5);
+  Duration _espera = _esperaInicial;
+  Timer? _timerReligar;
+
+  void _ouvirAcoes(Completer<void> pronto) {
     // Com as metadatas: se a fila já está no cache deste aparelho (ele
     // mesmo acabou de gravá-la), o servidor só confirma o que já veio, e
     // sem este aviso a abertura ficaria esperando para sempre.
@@ -360,8 +410,17 @@ class NuvemLavanderonRepository implements LavanderonRepository {
         }
       }
       _aplicarPendentes();
+      // Sem internet, o Firestore repete a última resposta marcada "do
+      // cache"; ao voltar, confirma com o servidor.
+      if (pronto.isCompleted || !snap.metadata.isFromCache) {
+        _conexao.recebeu(doCache: snap.metadata.isFromCache);
+        if (!snap.metadata.isFromCache) _espera = _esperaInicial;
+      }
       if (!pronto.isCompleted && !snap.metadata.isFromCache) {
         _relogio.fixo = null;
+        // O que aconteceu com o app fechado está na lista de avisos, não
+        // aparece como novidade.
+        _m.porEmDia();
         _m.silenciarAvisos = false;
         _m.pausarNotificacoes = false;
         _m.notificarTudo();
@@ -372,16 +431,17 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     }, onError: (Object e, StackTrace s) {
       if (!pronto.isCompleted) {
         pronto.completeError(e is FirebaseException ? _erroFirebase(e) : e, s);
+        return;
       }
+      // A escuta morreu: os dados param aqui até ouvir de novo.
+      debugPrint('CicloCerto: escuta da fila interrompida ($e).');
+      _conexao.falhou(
+          semAcesso: e is FirebaseException && e.code == 'permission-denied');
+      _subAcoes?.cancel();
+      _timerReligar?.cancel();
+      _timerReligar = Timer(_espera, () => _ouvirAcoes(pronto));
+      _espera = _espera * 2 > _esperaMaxima ? _esperaMaxima : _espera * 2;
     });
-    _subMeta = _metaRef.snapshots().listen((s) {
-      final ep = s.data()?['epoca'];
-      if (ep != null && ep != _epoca) {
-        apagarLocal(_chaveCache(condoId));
-        _reiniciado.add(null);
-      }
-    }, onError: (_) {});
-    await pronto.future;
   }
 
   void _aplicarPendentes() {
@@ -400,25 +460,25 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       if (t.isBefore(_ultimoT)) t = _ultimoT;
       _ultimoT = t;
 
-      // Foto canônica: a rotina por minuto não passou do instante da ação.
-      final fotoAqui = podeGravarFoto &&
-          seq % intervaloFoto == 0 &&
-          !_m.estado.ultimoTick.isAfter(t);
+      final fotoAqui = podeGravarFoto && seq % intervaloFoto == 0;
 
       final fixoAntes = _relogio.fixo;
       _relogio.fixo = t;
-      _m.escopoAcao = 'q$seq';
       Future<Object?> saida;
       try {
-        saida = _aplicar(d['tipo'] as String,
+        saida = _aplicador.aplicar(seq, t, d['tipo'] as String,
             Map<String, dynamic>.from(d['dados'] as Map? ?? const {}));
+      } on AcaoDesconhecida catch (e) {
+        debugPrint('CicloCerto: $e na ação nº $seq; app desatualizado.');
+        _conexao.acaoDesconhecida();
+        saida = Future.error(const AppErro('ACAO_DESCONHECIDA',
+            'Esta versão do app está desatualizada. Recarregue a página.'));
       } catch (e, s) {
         saida = Future.error(e, s);
       } finally {
-        _m.escopoAcao = null;
         _relogio.fixo = fixoAntes;
       }
-      if (fotoAqui) _gravarFoto(seq, t, estadoParaMapa(_m.estado));
+      if (fotoAqui && !_conexao.temAcaoDesconhecida) _gravarFoto(seq, t, estadoParaMapa(_m.estado));
       // Evita "erro não tratado" das ações dos outros.
       saida.then<void>((_) {}, onError: (_) {});
       if (d['cliente'] == _cliente) {
@@ -427,10 +487,11 @@ class NuvemLavanderonRepository implements LavanderonRepository {
           c.complete(saida);
         } else {
           _saidas[seq] = saida;
+          _semResposta.aplicada(seq);
         }
       }
     }
-    _m.moradorAtualId = _meuMoradorId;
+    if (algum) _aplicador.guardarBase();
     if (vivo) {
       _m.pausarNotificacoes = false;
       if (algum) _m.notificarTudo();
@@ -438,29 +499,100 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     if (algum && _vivo) _agendarCache();
   }
 
+  /// Quantas vezes tentar quando vários aparelhos gravam no mesmo instante.
+  static const _tentativas = 8;
+
+  final _semResposta = AcoesSemResposta();
+
+  /// Grava a ação com o próximo número da fila e devolve esse número.
+  ///
+  /// A internet pode cair entre o servidor gravar e a resposta chegar. Aí o
+  /// Firestore (ou a própria pessoa) tenta de novo, e a mesma reserva entrava
+  /// duas vezes. Por isso cada tentativa confere primeiro o número que a
+  /// anterior usou: se a ação que está lá é esta mesma, ela já valeu.
+  Future<int> _gravar(String tipo, Map<String, dynamic> dados) async {
+    final chave = jsonEncode([tipo, dados]);
+    var usado = _semResposta.retomar(chave);
+    for (var tentativa = 1;; tentativa++) {
+      var n = 0;
+      // No navegador, o erro de dentro da transação volta embrulhado num
+      // objeto do JavaScript: sem guardar o original, quem está sem internet
+      // via só "algo deu errado".
+      Object? dentro;
+      try {
+        return await _db.runTransaction((tx) async {
+          dentro = null;
+          final DocumentSnapshot<Map<String, dynamic>> s;
+          try {
+            s = await tx.get(_metaRef);
+          } catch (e) {
+            dentro = e;
+            rethrow;
+          }
+          final m = s.data();
+          if (m == null || m['epoca'] != _epoca) {
+            throw dentro = const AppErro('REINICIADO',
+                'O sistema foi reiniciado. Recarregue a página.');
+          }
+          final anterior = usado;
+          if (anterior != null && anterior <= (m['seq'] as num).toInt()) {
+            final DocumentSnapshot<Map<String, dynamic>> gravada;
+            try {
+              gravada = await tx.get(_acaoRef(anterior));
+            } catch (e) {
+              dentro = e;
+              rethrow;
+            }
+            final g = gravada.data();
+            if (g != null &&
+                g['cliente'] == _cliente &&
+                g['tipo'] == tipo &&
+                const DeepCollectionEquality().equals(g['dados'], dados)) {
+              return anterior;
+            }
+          }
+          n = (m['seq'] as num).toInt() + 1;
+          tx.update(_metaRef, {'seq': n});
+          usado = n;
+          tx.set(_acaoRef(n), {
+            'seq': n,
+            't': FieldValue.serverTimestamp(),
+            'tipo': tipo,
+            'dados': dados,
+            'cliente': _cliente,
+            'autor': _autor(),
+          });
+          return n;
+        });
+      } catch (e, s) {
+        final erro = e is FirebaseException ? e : dentro ?? e;
+        // Dois aparelhos pegaram o mesmo número: as regras recusam o segundo
+        // como "sem permissão", e a transação não tenta de novo sozinha.
+        if (tentativa == _tentativas ||
+            erro is! FirebaseException ||
+            erro.code != 'permission-denied' ||
+            !await _numeroUsado(n)) {
+          if (usado != null) _semResposta.guardar(chave, usado!, aplicadas: _aplicadas);
+          Error.throwWithStackTrace(erro, s);
+        }
+      }
+    }
+  }
+
+  /// A ação nº [n] de outro aparelho chega logo pela escuta da fila. Se não
+  /// chegar, a recusa era mesmo por falta de permissão.
+  Future<bool> _numeroUsado(int n) async {
+    for (var i = 0; i < 20 && _aplicadas < n; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return n > 0 && _aplicadas >= n;
+  }
+
   /// Grava a ação na fila do condomínio e espera ela ser aplicada aqui.
   Future<T> _enviar<T>(String tipo, Map<String, dynamic> dados) async {
     final int seq;
     try {
-      seq = await _db.runTransaction((tx) async {
-        final s = await tx.get(_metaRef);
-        final m = s.data();
-        if (m == null || m['epoca'] != _epoca) {
-          throw const AppErro('REINICIADO',
-              'O sistema foi reiniciado. Recarregue a página.');
-        }
-        final n = (m['seq'] as num).toInt() + 1;
-        tx.update(_metaRef, {'seq': n});
-        tx.set(_acoesRef.doc(n.toString().padLeft(9, '0')), {
-          'seq': n,
-          't': FieldValue.serverTimestamp(),
-          'tipo': tipo,
-          'dados': dados,
-          'cliente': _cliente,
-          'autor': _autor(),
-        });
-        return n;
-      });
+      seq = await _gravar(tipo, comVersaoDasRegras(dados));
     } on AppErro {
       rethrow;
     } on FirebaseException catch (e) {
@@ -472,153 +604,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     return (await saida) as T;
   }
 
-  Morador _morador(Object? id) {
-    final m = id is String ? _m.moradorPorId(id) : null;
-    if (m == null) {
-      throw const AppErro('NAO_ENCONTRADO', 'Morador não encontrado.');
-    }
-    return m;
-  }
-
-  /// Datas vão como milissegundos da hora de parede (veja [RelogioNuvem]).
-  static DateTime? _data(Object? ms) => ms is num
-      ? DateTime.fromMillisecondsSinceEpoch(ms.toInt(), isUtc: true)
-      : null;
-  static int? _ms(DateTime? d) => d?.millisecondsSinceEpoch;
-
-  /// Reaplica uma ação gravada. Deve ser 100% determinística.
-  Future<Object?> _aplicar(String tipo, Map<String, dynamic> d) {
-    final m = _m;
-    return switch (tipo) {
-      'inicializar' => m.inicializar(DefinicaoCondominio.fromMap(
-          Map<String, dynamic>.from(d['definicao'] as Map))),
-      'cadastrarMorador' => m.cadastrarMorador(d['apto'], d['nome']),
-      'editarMorador' => m.editarMorador(d['id'], d['nome']),
-      'removerMorador' => m.removerMorador(d['id']),
-      'aprovarPedido' => m.aprovarPedido(d['id']),
-      'recusarPedido' => m.recusarPedido(d['id']),
-      'importarMoradores' => m.importarMoradores(d['texto']),
-      'pedirAcesso' => m.pedirAcesso(d['apto'], d['nome'], d['obs']),
-      'reservar' => m.reservar(
-          quem: _morador(d['quem']),
-          inicio: _data(d['inicio'])!,
-          tipo: TipoMaquina.values.byName(d['tipo']),
-          maquinaId: d['maquinaId'],
-          origem: OrigemAcao.values.byName(d['origem']),
-          duracaoMin: d['duracaoMin'],
-          programa: d['programa']),
-      'reservarCombo' => m.reservarCombo(
-          quem: _morador(d['quem']),
-          inicioLavagem: _data(d['inicioLavagem'])!,
-          lavadoraId: d['lavadoraId'],
-          secadoraId: d['secadoraId'],
-          origem: OrigemAcao.values.byName(d['origem']),
-          duracaoLavagemMin: d['duracaoLavagemMin'],
-          programaLavagem: d['programaLavagem'],
-          duracaoSecagemMin: d['duracaoSecagemMin'],
-          programaSecagem: d['programaSecagem']),
-      'usarAgora' => m.usarAgora(
-          quem: _morador(d['quem']),
-          maquinaId: d['maquinaId'],
-          duracaoMin: d['duracaoMin'],
-          programa: d['programa'],
-          origem: OrigemAcao.values.byName(d['origem'])),
-      'confirmarUso' => m.confirmarUso(
-          reservaId: d['reservaId'],
-          quem: _morador(d['quem']),
-          duracaoMin: d['duracaoMin'],
-          programa: d['programa'],
-          origem: OrigemAcao.values.byName(d['origem']),
-          maquinaId: d['maquinaId']),
-      'ajustarCronometro' =>
-        m.ajustarCronometro(d['reservaId'], d['deltaMin']),
-      'finalizar' => m.finalizar(d['reservaId'], _morador(d['quem'])),
-      'cancelar' => m.cancelar(d['reservaId'], _morador(d['quem'])),
-      'trocarMaquina' => m.trocarMaquina(
-          reservaId: d['reservaId'],
-          novaMaquinaId: d['novaMaquinaId'],
-          quem: _morador(d['quem'])),
-      'maquinaOcupada' => m.maquinaOcupada(
-          reservaId: d['reservaId'],
-          quem: _morador(d['quem']),
-          destinoMaquinaId: d['destinoMaquinaId']),
-      'relatarProblemaMaquina' => m.relatarProblemaMaquina(
-          quem: d['quem'] == null ? null : _morador(d['quem']),
-          maquinaId: d['maquinaId'],
-          categoria: d['categoria'],
-          impedeUso: d['impedeUso'],
-          descricao: d['descricao'],
-          origem: OrigemAcao.values.byName(d['origem'])),
-      'relatarProblemaLavanderia' => m.relatarProblemaLavanderia(
-          quem: _morador(d['quem']),
-          categoria: d['categoria'],
-          urgente: d['urgente'],
-          descricao: d['descricao']),
-      'roupaNaMaquina' => m.roupaNaMaquina(
-          quem: _morador(d['quem']),
-          maquinaId: d['maquinaId'],
-          retirei: d['retirei'],
-          local: d['local'] == null ? null : LocalRoupa.values.byName(d['local']),
-          localTexto: d['localTexto'],
-          forcarAntecipada: d['forcarAntecipada']),
-      'minhaRoupaFoiRetirada' => m.minhaRoupaFoiRetirada(
-          quem: _morador(d['quem']),
-          maquinaId: d['maquinaId'],
-          ondeEncontrou: LocalRoupa.values.byName(d['ondeEncontrou']),
-          comentario: d['comentario']),
-      'roupaRecolhida' => m.roupaRecolhida(d['roupaId'], _morador(d['quem'])),
-      'marcarAvisoLido' => m.marcarAvisoLido(d['id']),
-      'marcarNoticiaLida' => m.marcarNoticiaLida(d['id']),
-      'criarSugestao' => m.criarSugestao(
-          quem: _morador(d['quem']),
-          titulo: d['titulo'],
-          descricao: d['descricao'],
-          categoria: d['categoria']),
-      'votarSugestao' => m.votarSugestao(d['id'], _morador(d['quem'])),
-      'responderAvisoConduta' =>
-        m.responderAvisoConduta(d['id'], d['texto']),
-      'bloquearMaquina' => m.bloquearMaquina(d['maquinaId'], d['motivo']),
-      'liberarMaquina' => m.liberarMaquina(d['maquinaId']),
-      'colocarManutencao' => m.colocarManutencao(
-          d['maquinaId'], d['motivo'], _data(d['previsao'])),
-      'voltarCirculacao' => m.voltarCirculacao(d['maquinaId']),
-      'atualizarOcorrencia' => m.atualizarOcorrencia(
-          d['id'], StatusOcorrencia.values.byName(d['status']),
-          resposta: d['resposta']),
-      'enviarAvisoConduta' => m.enviarAvisoConduta(d['id']),
-      'definirAptoAtivo' => m.definirAptoAtivo(d['aptoId'], d['ativo']),
-      'publicarNoticia' => m.publicarNoticia(
-          titulo: d['titulo'],
-          corpo: d['corpo'],
-          prioridade: PrioridadeNoticia.values.byName(d['prioridade']),
-          fixada: d['fixada']),
-      'editarNoticia' => m.editarNoticia(
-          id: d['id'],
-          titulo: d['titulo'],
-          corpo: d['corpo'],
-          prioridade: PrioridadeNoticia.values.byName(d['prioridade']),
-          fixada: d['fixada'],
-          avisarDeNovo: d['avisarDeNovo'] ?? false),
-      'fixarNoticia' => m.fixarNoticia(d['id'], d['fixada']),
-      'apagarNoticia' => m.apagarNoticia(d['id']),
-      'atualizarConfig' => m.atualizarConfig(
-          ConfigRegras.fromMap(Map<String, dynamic>.from(d['config'] as Map))),
-      'fecharLavanderia' =>
-        m.fecharLavanderia(d['motivo'], ate: _data(d['ate'])),
-      'reabrirLavanderia' => m.reabrirLavanderia(),
-      'cancelarReservaAdmin' =>
-        m.cancelarReservaAdmin(d['reservaId'], d['motivo']),
-      'plataforma.config' => m.atualizarConfigPlataforma(
-          ConfigRegras.fromMap(Map<String, dynamic>.from(d['config'] as Map))),
-      'plataforma.dados' => m.atualizarDadosPlataforma(d['nome'], d['nomeCurto']),
-      'plataforma.travas' =>
-        m.atualizarTravas(TravasRegras.fromMap(d['travas'])),
-      'plataforma.suspender' => m.suspender(d['mensagem']),
-      'plataforma.reativar' => m.reativar(),
-      _ => Future.error(const AppErro('ACAO_DESCONHECIDA',
-          'Esta versão do app está desatualizada. Recarregue a página.')),
-    };
-  }
+  static int? _ms(DateTime? d) => dataParaFila(d);
 
   /// Documentos de uma fila nova (época nova) já com a ação nº 1,
   /// `inicializar`. Usado ao criar um condomínio e ao começar do zero.
@@ -648,7 +634,7 @@ class NuvemLavanderonRepository implements LavanderonRepository {
             'seq': 1,
             't': FieldValue.serverTimestamp(),
             'tipo': 'inicializar',
-            'dados': {'definicao': definicao.toMap()},
+            'dados': comVersaoDasRegras({'definicao': definicao.toMap()}),
             'cliente': idAleatorio(12),
             'autor': autor,
           });
@@ -673,8 +659,12 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     if (_vivo) gravarCache();
     _vivo = false;
     _timerCache?.cancel();
+    _timerReligar?.cancel();
     _subAcoes?.cancel();
     _subMeta?.cancel();
+    _subGeral?.cancel();
+    _conexao.fechar();
+    _mudouGeral.close();
     _reiniciado.close();
     _m.dispose();
   }
@@ -721,6 +711,41 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   @override
   Stream<Fechamento?> fechamentoAtivo() => _m.fechamentoAtivo();
   @override
+  Stream<List<Fechamento>> fechamentosProgramados() =>
+      _m.fechamentosProgramados();
+  @override
+  Stream<List<Ocorrencia>> avisosConduta(String aptoId) =>
+      _m.avisosConduta(aptoId);
+
+  /// Também fica de olho na versão mínima pedida pela plataforma.
+  @override
+  Stream<EstadoConexao> conexao() {
+    _ligarGeral();
+    return _conexao.observar();
+  }
+
+  @override
+  Stream<ConfigPlataforma> geralPlataforma() {
+    _ligarGeral();
+    return Stream.multi((c) {
+      c.add(_geral);
+      final sub = _mudouGeral.stream
+          .listen((_) => c.add(_geral), onDone: c.close);
+      c.onCancel = sub.cancel;
+    }, isBroadcast: true);
+  }
+
+  /// `plataforma/geral`: qualquer aparelho logado pode ler (um documento só,
+  /// lido uma vez por abertura e quando muda).
+  void _ligarGeral() {
+    _subGeral ??= _db.doc('plataforma/geral').snapshots().listen((s) {
+      _geral = ConfigPlataforma.fromMap(s.data());
+      _conexao.versaoMinima(_geral.versaoMinima, versaoApp);
+      _mudouGeral.add(null);
+    }, onError: (Object e) => debugPrint('CicloCerto: plataforma/geral: $e'));
+  }
+
+  @override
   Stream<ConfigRegras> config() => _m.config();
   @override
   Future<Estatisticas> estatisticas() => _m.estatisticas();
@@ -731,10 +756,16 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   Future<List<Maquina>> alternativas({
     required TipoMaquina tipo,
     required DateTime inicio,
+    DateTime? fim,
     String? excetoMaquinaId,
+    String? excetoReservaId,
   }) =>
       _m.alternativas(
-          tipo: tipo, inicio: inicio, excetoMaquinaId: excetoMaquinaId);
+          tipo: tipo,
+          inicio: inicio,
+          fim: fim,
+          excetoMaquinaId: excetoMaquinaId,
+          excetoReservaId: excetoReservaId);
   @override
   Future<int> secadorasLivresApos(DateTime inicioLavagem) =>
       _m.secadorasLivresApos(inicioLavagem);
@@ -742,17 +773,17 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   Future<String?> maquinaParaAntecipar(String reservaId) =>
       _m.maquinaParaAntecipar(reservaId);
   @override
-  Future<int> impactoFechamento(DateTime? ate) => _m.impactoFechamento(ate);
+  Future<int> impactoFechamento(DateTime? ate, {DateTime? de}) =>
+      _m.impactoFechamento(ate, de: de);
+  @override
+  Future<int> impactoMaquina(String maquinaId, DateTime? ate) =>
+      _m.impactoMaquina(maquinaId, ate);
 
   // ------------------------------------------------------ Ações: morador
 
   /// Só confere o cadastro (não grava nada na nuvem).
   @override
-  Future<Morador> entrar(String apto, String nome) async {
-    final m = await _m.entrar(apto, nome);
-    _meuMoradorId = m.id;
-    return m;
-  }
+  Future<Morador> entrar(String apto, String nome) => _m.entrar(apto, nome);
 
   @override
   Future<void> pedirAcesso(String apto, String nome, String? obs) =>
@@ -767,18 +798,16 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     OrigemAcao origem = OrigemAcao.app,
     int? duracaoMin,
     String? programa,
-  }) {
-    _meuMoradorId = quem.id;
-    return _enviar('reservar', {
-      'quem': quem.id,
-      'inicio': _ms(inicio),
-      'tipo': tipo.name,
-      'maquinaId': maquinaId,
-      'origem': origem.name,
-      'duracaoMin': duracaoMin,
-      'programa': programa,
-    });
-  }
+  }) =>
+      _enviar('reservar', {
+        'quem': quem.id,
+        'inicio': _ms(inicio),
+        'tipo': tipo.name,
+        'maquinaId': maquinaId,
+        'origem': origem.name,
+        'duracaoMin': duracaoMin,
+        'programa': programa,
+      });
 
   @override
   Future<(Reserva lavagem, Reserva secagem)> reservarCombo({
@@ -791,20 +820,18 @@ class NuvemLavanderonRepository implements LavanderonRepository {
     String? programaLavagem,
     int? duracaoSecagemMin,
     String? programaSecagem,
-  }) {
-    _meuMoradorId = quem.id;
-    return _enviar('reservarCombo', {
-      'quem': quem.id,
-      'inicioLavagem': _ms(inicioLavagem),
-      'lavadoraId': lavadoraId,
-      'secadoraId': secadoraId,
-      'origem': origem.name,
-      'duracaoLavagemMin': duracaoLavagemMin,
-      'programaLavagem': programaLavagem,
-      'duracaoSecagemMin': duracaoSecagemMin,
-      'programaSecagem': programaSecagem,
-    });
-  }
+  }) =>
+      _enviar('reservarCombo', {
+        'quem': quem.id,
+        'inicioLavagem': _ms(inicioLavagem),
+        'lavadoraId': lavadoraId,
+        'secadoraId': secadoraId,
+        'origem': origem.name,
+        'duracaoLavagemMin': duracaoLavagemMin,
+        'programaLavagem': programaLavagem,
+        'duracaoSecagemMin': duracaoSecagemMin,
+        'programaSecagem': programaSecagem,
+      });
 
   @override
   Future<Reserva> usarAgora({
@@ -945,12 +972,31 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       _enviar('roupaRecolhida', {'roupaId': roupaId, 'quem': quem.id});
 
   @override
-  Future<void> marcarAvisoLido(String avisoId) =>
-      _enviar('marcarAvisoLido', {'id': avisoId});
+  Future<void> marcarAvisoLido(String avisoId) async {
+    if (_m.estado.avisos.any((a) => a.id == avisoId && a.lido)) return;
+    await _enviar<void>('marcarAvisoLido', {'id': avisoId});
+  }
+
+  /// Uma gravação só, e nenhuma se todos já estão lidos (cota do plano
+  /// grátis).
+  @override
+  Future<void> marcarAvisosLidos(Iterable<String> avisoIds) async {
+    final pedidos = avisoIds.toSet();
+    final ids = [
+      for (final a in _m.estado.avisos)
+        if (!a.lido && pedidos.contains(a.id)) a.id,
+    ];
+    if (ids.isEmpty) return;
+    await _enviar<void>('marcarAvisosLidos', {'ids': ids});
+  }
 
   @override
-  Future<void> marcarNoticiaLida(String id) =>
-      _enviar('marcarNoticiaLida', {'id': id});
+  Future<void> marcarNoticiaLida(String id, Morador quem) async {
+    final jaLeu =
+        _m.estado.noticias.any((n) => n.id == id && n.lidaPor(quem.id));
+    if (jaLeu) return;
+    await _enviar<void>('marcarNoticiaLida', {'id': id, 'quem': quem.id});
+  }
 
   @override
   Future<void> criarSugestao({
@@ -967,14 +1013,14 @@ class NuvemLavanderonRepository implements LavanderonRepository {
       });
 
   @override
-  Future<void> votarSugestao(String id, Morador quem) {
-    _meuMoradorId = quem.id;
-    return _enviar('votarSugestao', {'id': id, 'quem': quem.id});
-  }
+  Future<void> votarSugestao(String id, Morador quem) =>
+      _enviar('votarSugestao', {'id': id, 'quem': quem.id});
 
   @override
-  Future<void> responderAvisoConduta(String ocorrenciaId, String texto) =>
-      _enviar('responderAvisoConduta', {'id': ocorrenciaId, 'texto': texto});
+  Future<void> responderAvisoConduta(String ocorrenciaId, String texto,
+          {Morador? quem}) =>
+      _enviar('responderAvisoConduta',
+          {'id': ocorrenciaId, 'texto': texto, 'quem': quem?.id});
 
   // ------------------------------------------------------ Ações: síndico
 
@@ -998,6 +1044,44 @@ class NuvemLavanderonRepository implements LavanderonRepository {
   @override
   Future<void> voltarCirculacao(String maquinaId) =>
       _enviar('voltarCirculacao', {'maquinaId': maquinaId});
+
+  @override
+  Future<Maquina> adicionarMaquina({
+    required String nome,
+    required TipoMaquina tipo,
+    String? nomeCurto,
+    int? cicloMin,
+  }) =>
+      _enviar('adicionarMaquina', {
+        'nome': nome,
+        'tipo': tipo.name,
+        'nomeCurto': nomeCurto,
+        'cicloMin': cicloMin,
+      });
+
+  @override
+  Future<void> renomearMaquina(String maquinaId, String nome,
+          {String? nomeCurto}) =>
+      _enviar('renomearMaquina',
+          {'maquinaId': maquinaId, 'nome': nome, 'nomeCurto': nomeCurto});
+
+  @override
+  Future<int> desativarMaquina(String maquinaId) =>
+      _enviar('desativarMaquina', {'maquinaId': maquinaId});
+
+  @override
+  Future<void> reativarMaquina(String maquinaId) =>
+      _enviar('reativarMaquina', {'maquinaId': maquinaId});
+
+  @override
+  Future<void> darBaixaRoupa(String roupaId) =>
+      _enviar('darBaixaRoupa', {'roupaId': roupaId});
+
+  @override
+  Future<void> responderSugestao(String id, StatusSugestao status,
+          {String? resposta}) =>
+      _enviar('responderSugestao',
+          {'id': id, 'status': status.name, 'resposta': resposta});
 
   @override
   Future<void> atualizarOcorrencia(String id, StatusOcorrencia status,
@@ -1089,6 +1173,19 @@ class NuvemLavanderonRepository implements LavanderonRepository {
 
   @override
   Future<void> reabrirLavanderia() => _enviar('reabrirLavanderia', {});
+
+  @override
+  Future<int> programarFechamento({
+    required String motivo,
+    required DateTime inicio,
+    required DateTime fim,
+  }) =>
+      _enviar('programarFechamento',
+          {'motivo': motivo, 'inicio': _ms(inicio), 'fim': _ms(fim)});
+
+  @override
+  Future<void> cancelarFechamento(String fechamentoId) =>
+      _enviar('cancelarFechamento', {'id': fechamentoId});
 
   @override
   Future<void> atualizarConfigPlataforma(ConfigRegras config) =>

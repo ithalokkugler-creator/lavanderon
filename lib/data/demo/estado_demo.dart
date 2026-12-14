@@ -6,6 +6,7 @@ import '../../core/formatos.dart';
 import '../../domain/app_erro.dart';
 import '../../domain/models/models.dart';
 import 'relogio_demo.dart';
+import 'versao_regras.dart';
 
 /// Roupa pronta numa máquina, esperando o dono (ou outro morador) retirar.
 class Aguardando {
@@ -19,6 +20,68 @@ class Aguardando {
 
   /// Momento em que o ciclo terminou.
   final DateTime desde;
+}
+
+/// Cópia do estado num instante (veja [EstadoDemo.guardar]). Os modelos são
+/// imutáveis, então basta copiar as listas e os mapas.
+class EstadoGuardado {
+  EstadoGuardado._(EstadoDemo e)
+      : _maquinas = Map.of(e.maquinas),
+        _reservas = Map.of(e.reservas),
+        _ocorrencias = List.of(e.ocorrencias),
+        _roupas = List.of(e.roupas),
+        _noticias = List.of(e.noticias),
+        _tutoriais = e.tutoriais,
+        _sugestoes = List.of(e.sugestoes),
+        _avisos = List.of(e.avisos),
+        _apartamentos = List.of(e.apartamentos),
+        _moradores = List.of(e.moradores),
+        _fechamentos = List.of(e.fechamentos),
+        _config = e.config,
+        _nome = e.nome,
+        _nomeCurto = e.nomeCurto,
+        _fusoMinutos = e.fusoMinutos,
+        _travas = e.travas,
+        _recursos = Map.of(e.recursos),
+        _personalizadas = Set.of(e.personalizadas),
+        _inicializado = e.inicializado,
+        _exemplo = e.exemplo,
+        _aguardando = Map.of(e.aguardando),
+        _ocupadaAte = Map.of(e.ocupadaAte),
+        _flags = Set.of(e.flags),
+        _votos = {for (final v in e.votos.entries) v.key: Set.of(v.value)},
+        _pedidos = List.of(e.pedidos),
+        _ultimoTick = e.ultimoTick,
+        _contadorIds = e.contadorIds,
+        _regras = e.regras;
+
+  final Map<String, Maquina> _maquinas;
+  final Map<String, Reserva> _reservas;
+  final List<Ocorrencia> _ocorrencias;
+  final List<RoupaRetirada> _roupas;
+  final List<Noticia> _noticias;
+  final List<Tutorial> _tutoriais;
+  final List<Sugestao> _sugestoes;
+  final List<Aviso> _avisos;
+  final List<Apartamento> _apartamentos;
+  final List<Morador> _moradores;
+  final List<Fechamento> _fechamentos;
+  final ConfigRegras _config;
+  final String _nome, _nomeCurto;
+  final int _fusoMinutos;
+  final TravasRegras _travas;
+  final Map<String, bool> _recursos;
+  final Set<String> _personalizadas;
+  final bool _inicializado;
+  final String? _exemplo;
+  final Map<String, Aguardando> _aguardando;
+  final Map<String, DateTime> _ocupadaAte;
+  final Set<String> _flags;
+  final Map<String, Set<String>> _votos;
+  final List<PedidoAcesso> _pedidos;
+  final DateTime _ultimoTick;
+  final int _contadorIds;
+  final int _regras;
 }
 
 /// Todo o estado mutável da demo (o "banco de dados" em memória) mais
@@ -75,8 +138,26 @@ class EstadoDemo {
   final Map<String, DateTime> bloqueioLogin = {};
   final List<PedidoAcesso> pedidos = [];
 
-  /// Último morador que agiu/entrou (para `votadaPorMim`).
-  String? moradorAtualId;
+  /// Versão das regras em vigor neste condomínio. A fila de um condomínio
+  /// antigo começa na [regrasSemVersao] e sobe quando chega a primeira ação
+  /// gravada por um app mais novo (veja `aplicarAcao`).
+  int regras = versaoRegras;
+
+  /// Regras do app que gravou a ação de agora (`null` fora da nuvem).
+  int? regrasDaAcao;
+
+  /// O condomínio já está nas regras [n]? Para o que o motor faz sozinho e
+  /// para como uma ação aceita muda o estado.
+  bool vale(int n) => regras >= n;
+
+  /// A ação de agora também veio de um app que conhece as regras [n]? Para o
+  /// que passou a ser recusado: um aparelho que ainda não recarregou a página
+  /// mostrou "pronto" para a pessoa, e os outros têm de concordar com ele.
+  bool valeNaAcao(int n) => vale(n) && (regrasDaAcao ?? regras) >= n;
+
+  /// Quanto antes do início dá para confirmar ([novas] = regras 3).
+  int confirmarAntesMin(bool novas) =>
+      novas ? config.confirmarAntesMin : config.checkinAntesMin;
 
   /// Último minuto simulado já processado pela rotina de tick.
   late DateTime ultimoTick;
@@ -107,10 +188,58 @@ class EstadoDemo {
   bool silenciarAvisos = false;
   bool pausarNotificacoes = false;
 
+  /// Fotografa o estado de agora, para [voltarPara].
+  EstadoGuardado guardar() => EstadoGuardado._(this);
+
+  /// Volta ao estado de [g]. As tentativas de login são do aparelho e ficam.
+  void voltarPara(EstadoGuardado g) {
+    void mapa<K, V>(Map<K, V> m, Map<K, V> de) => m
+      ..clear()
+      ..addAll(de);
+    void lista<T>(List<T> l, List<T> de) => l
+      ..clear()
+      ..addAll(de);
+    void conjunto<T>(Set<T> s, Set<T> de) => s
+      ..clear()
+      ..addAll(de);
+    mapa(maquinas, g._maquinas);
+    mapa(reservas, g._reservas);
+    lista(ocorrencias, g._ocorrencias);
+    lista(roupas, g._roupas);
+    lista(noticias, g._noticias);
+    tutoriais = g._tutoriais;
+    lista(sugestoes, g._sugestoes);
+    lista(avisos, g._avisos);
+    lista(apartamentos, g._apartamentos);
+    lista(moradores, g._moradores);
+    lista(fechamentos, g._fechamentos);
+    config = g._config;
+    nome = g._nome;
+    nomeCurto = g._nomeCurto;
+    fusoMinutos = g._fusoMinutos;
+    travas = g._travas;
+    recursos = Map.of(g._recursos);
+    conjunto(personalizadas, g._personalizadas);
+    inicializado = g._inicializado;
+    exemplo = g._exemplo;
+    mapa(aguardando, g._aguardando);
+    mapa(ocupadaAte, g._ocupadaAte);
+    conjunto(flags, g._flags);
+    mapa(votos, {for (final v in g._votos.entries) v.key: Set.of(v.value)});
+    lista(pedidos, g._pedidos);
+    ultimoTick = g._ultimoTick;
+    contadorIds = g._contadorIds;
+    regras = g._regras;
+  }
+
   // Notificação de mudanças ---------------------------------------------
   final StreamController<void> mudancas = StreamController<void>.broadcast();
   final StreamController<Aviso> novosAvisos = StreamController<Aviso>.broadcast();
   final StreamController<void> segundos = StreamController<void>.broadcast();
+
+  /// Avisos já mostrados: quando a nuvem refaz uns minutos (veja
+  /// [voltarPara]), o mesmo aviso não aparece duas vezes.
+  final Set<String> _avisosMostrados = {};
 
   void notificar() {
     if (pausarNotificacoes) return;
@@ -145,7 +274,8 @@ class EstadoDemo {
     tentativasLogin.clear();
     bloqueioLogin.clear();
     pedidos.clear();
-    moradorAtualId = null;
+    _avisosMostrados.clear();
+    regras = versaoRegras;
     _seq = 0;
     _escopo = null;
     _seqEscopo = 0;
@@ -179,7 +309,12 @@ class EstadoDemo {
       rota: rota,
     );
     avisos.add(a);
-    if (emitir && !silenciarAvisos && !novosAvisos.isClosed) novosAvisos.add(a);
+    if (emitir &&
+        !silenciarAvisos &&
+        !novosAvisos.isClosed &&
+        _avisosMostrados.add(a.id)) {
+      novosAvisos.add(a);
+    }
     return a;
   }
 
@@ -292,8 +427,16 @@ class EstadoDemo {
   bool indisponivelNoPeriodo(Maquina base, DateTime ini, DateTime fim) {
     if (base.status == StatusMaquina.disponivel) return false;
     final ate = base.indisponivelAte;
-    return ate == null || ini.isBefore(ate);
+    return ate == null || ini.isBefore(ate) || manutencaoVencida(base);
   }
+
+  /// A previsão passou e ninguém devolveu a máquina ao uso: manutenção não
+  /// termina sozinha, então vale como "sem previsão".
+  bool manutencaoVencida(Maquina m) =>
+      vale(3) &&
+      m.status == StatusMaquina.manutencao &&
+      m.indisponivelAte != null &&
+      !agora.isBefore(m.indisponivelAte!);
 
   Fechamento? fechamentoNoPeriodo(DateTime ini, DateTime fim) =>
       fechamentos.firstWhereOrNull((f) => f.cobre(ini, fim));

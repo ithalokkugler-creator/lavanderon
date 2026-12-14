@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../dominio.dart';
+import '../../tema/tema.dart';
 import '../../widgets/base.dart';
 import '../sindico/sindico_shell.dart';
 import 'ficha_condominio.dart' show LinhaAuditoria;
@@ -25,11 +26,14 @@ class _AuditoriaTelaState extends ConsumerState<AuditoriaTela> {
       titulo: 'Auditoria',
       subtitulo: 'Registro de tudo o que a plataforma fez. Nada aqui é apagado.',
       filhos: [
+        // O rótulo do campo sobe acima da borda: sem esta folga encosta no texto.
+        const SizedBox(height: Medidas.espacoP),
         Align(
           alignment: Alignment.centerLeft,
           child: SizedBox(
             width: 320,
             child: DropdownButtonFormField<String?>(
+              isExpanded: true,
               initialValue: _condo,
               decoration: const InputDecoration(labelText: 'Condomínio'),
               items: [
@@ -40,7 +44,7 @@ class _AuditoriaTelaState extends ConsumerState<AuditoriaTela> {
             ),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: Medidas.espacoM),
         CartaoBase(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (registros.isEmpty) const EstadoVazio(icone: Icons.history_rounded, titulo: 'Nada registrado'),

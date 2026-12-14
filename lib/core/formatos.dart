@@ -1,5 +1,6 @@
 // Helpers de formatação pt_BR. Escritos à mão (sem depender de
 // initializeDateFormatting) para funcionar igual em testes, web e apps.
+import 'texto.dart';
 
 const _diasCurtos = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 const _diasLongos = [
@@ -88,7 +89,7 @@ String relativo(DateTime alvo, DateTime agora) {
     corpo = m == 0 ? '$h h' : '$h h $m min';
   } else {
     final dias = min ~/ (24 * 60);
-    corpo = dias == 1 ? '1 dia' : '$dias dias';
+    corpo = qtd(dias, 'dia');
   }
   return futuro ? 'em $corpo' : 'há $corpo';
 }

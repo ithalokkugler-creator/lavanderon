@@ -17,16 +17,17 @@ class PaginaFluxo extends StatelessWidget {
   final Widget? rodape;
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(titulo)),
+        // Mesmo alinhamento das outras páginas: seta sobre a margem.
+        appBar: AppBar(title: Text(titulo), leadingWidth: Medidas.margemDe(context) + 32, titleSpacing: 0),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+          padding: EdgeInsets.fromLTRB(Medidas.margemDe(context), 4, Medidas.margemDe(context), Medidas.fimDaLista),
           children: [ConteudoLimitado(largura: 720, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: filhos))],
         ),
         bottomNavigationBar: rodape == null
             ? null
             : SafeArea(
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                  padding: EdgeInsets.symmetric(horizontal: Medidas.margemDe(context), vertical: Medidas.baixa(context) ? 6 : 12),
                   decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Cores.borda))),
                   child: ConteudoLimitado(largura: 720, child: rodape!),
                 ),
@@ -39,7 +40,7 @@ class _Rotulo extends StatelessWidget {
   final String texto;
   @override
   Widget build(BuildContext context) =>
-      Padding(padding: const EdgeInsets.only(top: 20, bottom: 10), child: Text(texto, style: Theme.of(context).textTheme.titleMedium));
+      Padding(padding: const EdgeInsets.only(top: Medidas.espaco, bottom: 4), child: Text(texto, style: Theme.of(context).textTheme.titleMedium));
 }
 
 class SeletorMaquina extends ConsumerWidget {
@@ -52,11 +53,13 @@ class SeletorMaquina extends ConsumerWidget {
     final lista = [...(ref.watch(maquinasProvider).value ?? const <Maquina>[])]
       ..removeWhere((m) => m.status == StatusMaquina.desativada || (tipo != null && m.tipo != tipo))
       ..sort((a, b) => a.tipo == b.tipo ? a.ordem.compareTo(b.ordem) : a.tipo.index.compareTo(b.tipo.index));
-    return Wrap(spacing: 8, runSpacing: 8, children: [
+    return GrupoChips(children: [
       for (final m in lista)
         ChoiceChip(
-          avatar: Icon(iconeTipo(m.tipo), size: 18, color: m.id == selecionada ? Colors.white : Cores.marca),
+          avatar: IconeTipo(m.tipo, tamanho: 18, cor: m.id == selecionada ? Colors.white : Cores.marca),
           label: Text(m.nomeCurto),
+          // O "v" padrão ficaria desenhado por cima do ícone da máquina.
+          showCheckmark: false,
           selected: m.id == selecionada,
           onSelected: (_) => onChanged(m),
         ),
@@ -82,7 +85,6 @@ class _RelatarMaquinaState extends ConsumerState<RelatarMaquinaPagina> {
   late String? _maq = widget.maquinaId;
   String? _cat;
   bool? _impede;
-  bool _foto = false;
   final _desc = TextEditingController();
 
   @override
@@ -105,14 +107,13 @@ class _RelatarMaquinaState extends ConsumerState<RelatarMaquinaPagina> {
                   })),
               if (m != null) ...[
                 const _Rotulo('O que está acontecendo?'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
+                GrupoChips(children: [
                   for (final c in cats) ChoiceChip(label: Text(c), selected: _cat == c, onSelected: (_) => setState(() => _cat = c)),
                 ]),
                 const _Rotulo('A máquina ainda pode ser usada?'),
-                Row(children: [
-                  Expanded(child: _Escolha(texto: 'Não, está parada ou é perigoso', icone: Icons.block_rounded, cor: Cores.problema, selecionado: _impede == true, onTap: () => setState(() => _impede = true))),
-                  const SizedBox(width: 10),
-                  Expanded(child: _Escolha(texto: 'Sim, mas tem algo errado', icone: Icons.info_outline_rounded, cor: Cores.reservada, selecionado: _impede == false, onTap: () => setState(() => _impede = false))),
+                LinhasIguais(colunas: 2, espaco: Medidas.entreCartoes, children: [
+                  _Escolha(texto: 'Não, está parada ou é perigoso', icone: Icons.block_rounded, cor: Cores.problema, selecionado: _impede == true, onTap: () => setState(() => _impede = true)),
+                  _Escolha(texto: 'Sim, mas tem algo errado', icone: Icons.info_outline_rounded, cor: Cores.reservada, selecionado: _impede == false, onTap: () => setState(() => _impede = false)),
                 ]),
                 if (_impede == true)
                   const Padding(
@@ -130,9 +131,8 @@ class _RelatarMaquinaState extends ConsumerState<RelatarMaquinaPagina> {
                     child: FaixaAlerta(cor: Cores.reservada, icone: Icons.health_and_safety_rounded, titulo: 'Por segurança', texto: 'Não force a porta nem mexa na parte elétrica. O zelador será avisado.'),
                   ),
                 const _Rotulo('Detalhes (opcional)'),
-                TextField(controller: _desc, maxLines: 3, decoration: const InputDecoration(hintText: 'Ex.: parou no meio da centrifugação e fez um barulho alto')),
-                const SizedBox(height: 12),
-                _FotoDemo(ativa: _foto, onTap: () => setState(() => _foto = !_foto)),
+                TextField(controller: _desc, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(counterText: '', hintText: 'Ex.: parou no meio da centrifugação e fez um barulho alto')),
+                const _FotoDemo(),
               ],
             ],
       rodape: ctx == null
@@ -143,11 +143,13 @@ class _RelatarMaquinaState extends ConsumerState<RelatarMaquinaPagina> {
               onPressed: !pronto
                   ? null
                   : () async {
+                      exigirMesmaPessoa(ref, ctx);
                       await ref.read(lavanderonRepositoryProvider).relatarProblemaMaquina(
                           quem: ctx.quem, maquinaId: m.id, categoria: _cat!, impedeUso: _impede!, descricao: _desc.text.isEmpty ? null : _desc.text, origem: ctx.origem);
-                      if (!context.mounted) return;
+                      if (!context.mounted) return true;
                       mostrarSucesso(context, _impede! ? 'Obrigado! ${m.nome} bloqueada e síndico avisado.' : 'Obrigado! O síndico foi avisado.');
-                      Navigator.pop(context);
+                      Navigator.pop(context, true);
+                      return true;
                     },
             ),
     );
@@ -164,7 +166,7 @@ class _Escolha extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CartaoBase(
         onTap: onTap,
-        raio: 16,
+        raio: Medidas.raioMedio,
         padding: const EdgeInsets.all(14),
         cor: selecionado ? Cores.fundoDe(cor) : Colors.white,
         corBorda: selecionado ? cor : null,
@@ -177,34 +179,55 @@ class _Escolha extends StatelessWidget {
       );
 }
 
-class _FotoDemo extends StatelessWidget {
-  const _FotoDemo({required this.ativa, required this.onTap});
-  final bool ativa;
-  final VoidCallback onTap;
+/// Anexo de foto, só na demonstração: a versão da nuvem grátis não tem onde
+/// guardar imagens.
+class _FotoDemo extends ConsumerStatefulWidget {
+  const _FotoDemo({this.nota});
+  final String? nota;
   @override
-  Widget build(BuildContext context) => CartaoBase(
-        onTap: onTap,
-        raio: 16,
-        padding: const EdgeInsets.all(14),
-        child: Row(children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: ativa ? Cores.fundoDe(Cores.agua) : Cores.fundo,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Cores.borda),
+  ConsumerState<_FotoDemo> createState() => _FotoDemoState();
+}
+
+class _FotoDemoState extends ConsumerState<_FotoDemo> {
+  bool _ativa = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (ref.watch(contaEquipeProvider) != null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        CartaoBase(
+          onTap: () => setState(() => _ativa = !_ativa),
+          raio: Medidas.raioMedio,
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: _ativa ? Cores.fundoDe(Cores.agua) : Cores.fundo,
+                borderRadius: BorderRadius.circular(Medidas.raioPequeno),
+                border: Border.all(color: Cores.borda),
+              ),
+              child: Icon(_ativa ? Icons.image_rounded : Icons.add_a_photo_rounded, color: _ativa ? Cores.aguaEscura : Cores.textoSuave),
             ),
-            child: Icon(ativa ? Icons.image_rounded : Icons.add_a_photo_rounded, color: ativa ? Cores.agua : Cores.textoSuave),
+            const SizedBox(width: Medidas.espacoM),
+            Expanded(
+              child: Text(_ativa ? 'foto_1.jpg anexada (demonstração)' : 'Adicionar foto (opcional, até 3)',
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: Cores.textoSuave)),
+            ),
+            if (_ativa) const Icon(Icons.close_rounded, color: Cores.textoSuave),
+          ]),
+        ),
+        if (widget.nota != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(widget.nota!, style: const TextStyle(color: Cores.textoFraco, fontSize: 12.5)),
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text(ativa ? 'foto_1.jpg anexada (demonstração)' : 'Adicionar foto (opcional, até 3)',
-                style: const TextStyle(fontWeight: FontWeight.w700, color: Cores.textoSuave)),
-          ),
-          if (ativa) const Icon(Icons.close_rounded, color: Cores.textoSuave),
-        ]),
-      );
+      ]),
+    );
+  }
 }
 
 // ───────────────────────── Problema na lavanderia ─────────────────────────
@@ -220,7 +243,6 @@ class RelatarLavanderiaPagina extends ConsumerStatefulWidget {
 class _RelatarLavanderiaState extends ConsumerState<RelatarLavanderiaPagina> {
   String? _cat;
   bool _urgente = false;
-  bool _foto = false;
   final _desc = TextEditingController();
 
   @override
@@ -232,10 +254,10 @@ class _RelatarLavanderiaState extends ConsumerState<RelatarLavanderiaPagina> {
           ? [_semIdentificacao()]
           : [
               const _Rotulo('O que aconteceu?'),
-              Wrap(spacing: 8, runSpacing: 8, children: [
+              GrupoChips(children: [
                 for (final c in _catLavanderia) ChoiceChip(label: Text(c), selected: _cat == c, onSelected: (_) => setState(() => _cat = c)),
               ]),
-              const SizedBox(height: 16),
+              const SizedBox(height: Medidas.espaco),
               CartaoBase(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                 child: SwitchListTile(
@@ -247,11 +269,8 @@ class _RelatarLavanderiaState extends ConsumerState<RelatarLavanderiaPagina> {
                 ),
               ),
               const _Rotulo('Detalhes (opcional)'),
-              TextField(controller: _desc, maxLines: 3, decoration: const InputDecoration(hintText: 'Ex.: lâmpada perto das secadoras piscando')),
-              const SizedBox(height: 12),
-              _FotoDemo(ativa: _foto, onTap: () => setState(() => _foto = !_foto)),
-              const SizedBox(height: 8),
-              const Text('Não fotografe pessoas.', style: TextStyle(color: Cores.textoFraco, fontSize: 12.5)),
+              TextField(controller: _desc, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(counterText: '', hintText: 'Ex.: lâmpada perto das secadoras piscando')),
+              const _FotoDemo(nota: 'Não fotografe pessoas.'),
             ],
       rodape: ctx == null
           ? null
@@ -261,10 +280,12 @@ class _RelatarLavanderiaState extends ConsumerState<RelatarLavanderiaPagina> {
               onPressed: _cat == null
                   ? null
                   : () async {
+                      exigirMesmaPessoa(ref, ctx);
                       await ref.read(lavanderonRepositoryProvider).relatarProblemaLavanderia(quem: ctx.quem, categoria: _cat!, urgente: _urgente, descricao: _desc.text.isEmpty ? null : _desc.text);
-                      if (!context.mounted) return;
+                      if (!context.mounted) return true;
                       mostrarSucesso(context, 'Obrigado! Acompanhe em Minhas ocorrências.');
-                      Navigator.pop(context);
+                      Navigator.pop(context, true);
+                      return true;
                     },
             ),
     );
@@ -280,12 +301,20 @@ String nomeLocal(LocalRoupa l) => switch (l) {
       LocalRoupa.outro => 'Outro lugar',
     };
 
-IconData iconeLocal(LocalRoupa l) => switch (l) {
-      LocalRoupa.balcao => Icons.table_restaurant_rounded,
-      LocalRoupa.cesto => Icons.shopping_basket_rounded,
-      LocalRoupa.secadora => Icons.dry_rounded,
-      LocalRoupa.outro => Icons.place_rounded,
-    };
+/// Ícone do lugar onde a roupa ficou.
+class IconeLocal extends StatelessWidget {
+  const IconeLocal(this.local, {super.key, this.tamanho, this.cor});
+  final LocalRoupa local;
+  final double? tamanho;
+  final Color? cor;
+  @override
+  Widget build(BuildContext context) => switch (local) {
+        LocalRoupa.balcao => Icon(Icons.table_restaurant_rounded, size: tamanho, color: cor),
+        LocalRoupa.cesto => Icon(Icons.shopping_basket_rounded, size: tamanho, color: cor),
+        LocalRoupa.secadora => IconeTipo(TipoMaquina.secadora, tamanho: tamanho, cor: cor),
+        LocalRoupa.outro => Icon(Icons.place_rounded, size: tamanho, color: cor),
+      };
+}
 
 class RoupaNaMaquinaPagina extends ConsumerStatefulWidget {
   const RoupaNaMaquinaPagina({super.key, this.maquinaId});
@@ -301,7 +330,6 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
   LocalRoupa _local = LocalRoupa.balcao;
   String? _secadoraId;
   final _outro = TextEditingController();
-  bool _foto = false;
 
   @override
   void initState() {
@@ -318,7 +346,7 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
   @override
   Widget build(BuildContext context) {
     final ctx = ref.watch(contextoAcaoProvider);
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     return FutureBuilder<InfoRoupaMaquina>(
       future: _info,
       builder: (context, snap) {
@@ -334,7 +362,7 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
                     padding: EdgeInsets.all(14),
                     child: Row(children: [
                       Icon(Icons.lightbulb_rounded, color: Cores.pronta),
-                      SizedBox(width: 12),
+                      SizedBox(width: Medidas.espacoM),
                       Expanded(child: Text('Encontrou roupa esquecida? Espere o prazo, retire com cuidado, deixe no balcão e registre aqui. O dono será avisado.')),
                     ]),
                   ),
@@ -342,7 +370,7 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
                   SeletorMaquina(selecionada: _maq, onChanged: _selecionar),
                   if (snap.connectionState == ConnectionState.waiting) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
                   if (info != null) ...[
-                    const SizedBox(height: 16),
+                    const SizedBox(height: Medidas.espaco),
                     _SituacaoPrazo(info: info, agora: agora),
                     const _Rotulo('O que você quer fazer?'),
                     _Escolha(texto: 'Só avisar o dono', icone: Icons.notifications_rounded, cor: Cores.marca, selecionado: _retirei == false, onTap: () => setState(() => _retirei = false)),
@@ -361,27 +389,26 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
                           child: FaixaAlerta(cor: Cores.problema, icone: Icons.gavel_rounded, titulo: 'Ainda está no prazo do dono', texto: 'Retirar antes do prazo é considerado mau uso, e o síndico será informado.'),
                         ),
                       const _Rotulo('Onde a roupa ficou?'),
-                      Wrap(spacing: 8, runSpacing: 8, children: [
+                      GrupoChips(children: [
                         for (final l in LocalRoupa.values)
                           ChoiceChip(
-                            avatar: Icon(iconeLocal(l), size: 18, color: _local == l ? Colors.white : Cores.marca),
+                            showCheckmark: false, avatar: IconeLocal(l, tamanho: 18, cor: _local == l ? Colors.white : Cores.marca),
                             label: Text(l == LocalRoupa.balcao ? 'Balcão (recomendado)' : nomeLocal(l)),
                             selected: _local == l,
                             onSelected: (_) => setState(() => _local = l),
                           ),
                       ]),
                       if (_local == LocalRoupa.secadora) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: Medidas.espacoM),
                         SeletorMaquina(tipo: TipoMaquina.secadora, selecionada: _secadoraId, onChanged: (s) => setState(() => _secadoraId = s.id)),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: Medidas.espacoM),
                         const FaixaAlerta(cor: Cores.reservada, icone: Icons.warning_amber_rounded, titulo: 'Algumas peças não podem ir à secadora', texto: 'O dono será avisado de onde está a roupa, e o síndico também.'),
                       ],
                       if (_local == LocalRoupa.outro) ...[
-                        const SizedBox(height: 12),
-                        TextField(controller: _outro, decoration: const InputDecoration(labelText: 'Onde?', hintText: 'Ex.: prateleira ao lado da pia')),
+                        const SizedBox(height: Medidas.espacoM),
+                        TextField(controller: _outro, maxLength: 80, decoration: const InputDecoration(counterText: '', labelText: 'Onde?', hintText: 'Ex.: prateleira ao lado da pia')),
                       ],
-                      const SizedBox(height: 12),
-                      _FotoDemo(ativa: _foto, onTap: () => setState(() => _foto = !_foto)),
+                      const _FotoDemo(),
                     ],
                   ],
                 ],
@@ -399,7 +426,8 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
     );
   }
 
-  Future<void> _enviar(ContextoAcao ctx, InfoRoupaMaquina info) async {
+  /// `false` se a pessoa desistiu ao saber que ainda está no prazo do dono.
+  Future<bool> _enviar(ContextoAcao ctx, InfoRoupaMaquina info) async {
     var forcar = false;
     if (_retirei == true && !info.prazoPassou) {
       forcar = await confirmar(context,
@@ -407,8 +435,9 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
           texto: 'O dono ainda tem tempo para buscar a roupa. Se você continuar, o dono será avisado e o síndico será informado.',
           sim: 'Retirar mesmo assim',
           perigo: true);
-      if (!forcar) return;
+      if (!forcar || !mounted) return false;
     }
+    exigirMesmaPessoa(ref, ctx);
     final secadoras = (ref.read(maquinasProvider).value ?? const <Maquina>[]).where((m) => m.id == _secadoraId);
     final texto = switch (_local) {
       LocalRoupa.secadora => secadoras.isEmpty ? 'Secadora' : secadoras.first.nome,
@@ -417,11 +446,11 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
     };
     final repo = ref.read(lavanderonRepositoryProvider);
     await repo.roupaNaMaquina(quem: ctx.quem, maquinaId: info.maquina.id, retirei: _retirei!, local: _retirei! ? _local : null, localTexto: _retirei! ? texto : null, forcarAntecipada: forcar);
-    if (!mounted) return;
+    if (!mounted) return true;
     if (_retirei == false) {
       mostrarSucesso(context, info.donoApto == null ? 'Registro feito. O síndico vai identificar o dono.' : 'Aviso enviado ao dono.');
-      Navigator.pop(context);
-      return;
+      Navigator.pop(context, true);
+      return true;
     }
     final usar = await showDialog<bool>(
       context: context,
@@ -435,12 +464,13 @@ class _RoupaNaMaquinaState extends ConsumerState<RoupaNaMaquinaPagina> {
         ],
       ),
     );
-    if (!mounted) return;
+    if (!mounted) return true;
     if (usar == true) {
       final maq = (ref.read(maquinasProvider).value ?? const <Maquina>[]).firstWhere((m) => m.id == info.maquina.id, orElse: () => info.maquina);
       await fluxoUsarAgora(context, ref, maq, ctx);
     }
-    if (mounted) Navigator.pop(context);
+    if (mounted) Navigator.pop(context, true);
+    return true;
   }
 }
 
@@ -457,7 +487,7 @@ class _SituacaoPrazo extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           IconeMaquina(info.maquina.tipo, cor: cor),
-          const SizedBox(width: 12),
+          const SizedBox(width: Medidas.espacoM),
           Expanded(child: Text(info.maquina.nome, style: Theme.of(context).textTheme.titleMedium)),
           Selo(cor: cor, texto: info.prazoPassou ? 'Prazo passou' : 'No prazo do dono', icone: info.prazoPassou ? Icons.check_rounded : Icons.hourglass_top_rounded),
         ]),
@@ -496,17 +526,17 @@ class _MinhaRoupaState extends ConsumerState<MinhaRoupaRetiradaPagina> {
               const _Rotulo('De qual máquina?'),
               SeletorMaquina(selecionada: _maq, onChanged: (m) => setState(() => _maq = m.id)),
               const _Rotulo('Onde você encontrou?'),
-              Wrap(spacing: 8, runSpacing: 8, children: [
+              GrupoChips(children: [
                 for (final l in LocalRoupa.values)
                   ChoiceChip(
-                    avatar: Icon(iconeLocal(l), size: 18, color: _onde == l ? Colors.white : Cores.marca),
+                    showCheckmark: false, avatar: IconeLocal(l, tamanho: 18, cor: _onde == l ? Colors.white : Cores.marca),
                     label: Text(nomeLocal(l)),
                     selected: _onde == l,
                     onSelected: (_) => setState(() => _onde = l),
                   ),
               ]),
               const _Rotulo('Comentário (opcional)'),
-              TextField(controller: _coment, maxLines: 3, decoration: const InputDecoration(hintText: 'Ex.: estava molhada em cima do balcão')),
+              TextField(controller: _coment, maxLines: 3, maxLength: 1000, decoration: const InputDecoration(counterText: '', hintText: 'Ex.: estava molhada em cima do balcão')),
             ],
       rodape: ctx == null
           ? null
@@ -516,10 +546,12 @@ class _MinhaRoupaState extends ConsumerState<MinhaRoupaRetiradaPagina> {
               onPressed: _maq == null || _onde == null
                   ? null
                   : () async {
+                      exigirMesmaPessoa(ref, ctx);
                       await ref.read(lavanderonRepositoryProvider).minhaRoupaFoiRetirada(quem: ctx.quem, maquinaId: _maq!, ondeEncontrou: _onde!, comentario: _coment.text.isEmpty ? null : _coment.text);
-                      if (!context.mounted) return;
+                      if (!context.mounted) return true;
                       mostrarSucesso(context, 'Registrado. Veja a resposta em Avisos.');
-                      Navigator.pop(context);
+                      Navigator.pop(context, true);
+                      return true;
                     },
             ),
     );

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lavanderon/data/demo/seed_definicao.dart' show definicaoNova;
 
+import '../../../core/texto.dart' show qtd;
 import '../../dominio.dart';
 import '../../tema/tema.dart';
 import '../../widgets/base.dart';
@@ -106,7 +107,7 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
     if (_passo < 5) setState(() => _passo++);
   }
 
-  Future<void> _criar(List<ModeloRegras> modelos) async {
+  Future<bool> _criar(List<ModeloRegras> modelos) async {
     for (var i = 0; i < 5; i++) {
       final p = _problema(i);
       if (p != null) {
@@ -134,9 +135,10 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
           ? null
           : NovoConvite(email: _sindicoEmail.text, nome: _sindicoNome.text, papel: 'sindico'),
     ));
-    if (!mounted) return;
+    if (!mounted) return true;
     mostrarSucesso(context, 'Condomínio criado. Agora mande o link e o convite.');
     context.go('/plataforma/condominio/$id');
+    return true;
   }
 
   @override
@@ -171,19 +173,18 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
             onStepCancel: _passo == 0 ? null : () => setState(() => _passo--),
             controlsBuilder: (context, d) => Padding(
               padding: const EdgeInsets.only(top: 16),
-              child: Row(children: [
+              child: Wrap(spacing: Medidas.espacoP, runSpacing: Medidas.espacoP, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (d.stepIndex < 5)
                   FilledButton(onPressed: d.onStepContinue, child: const Text('Continuar'))
                 else
                   BotaoAcao(rotulo: 'Criar condomínio', icone: Icons.check_rounded, expandir: false, onPressed: () => _criar(modelos)),
-                const SizedBox(width: 8),
                 if (d.stepIndex > 0) TextButton(onPressed: d.onStepCancel, child: const Text('Voltar')),
               ]),
             ),
             steps: [
               passo('Nome e código', '${_nome.text} · /c/${_codigo.text}', _passoNome(), 0),
-              passo('Apartamentos', '${aptos.length} apartamentos', _passoEstrutura(aptos), 1),
-              passo('Máquinas', '${_int(_lavadoras)} lavadoras e ${_int(_secadoras)} secadoras', _passoMaquinas(), 2),
+              passo('Apartamentos', qtd(aptos.length, 'apartamento'), _passoEstrutura(aptos), 1),
+              passo('Máquinas', '${qtd(_int(_lavadoras), 'lavadora')} e ${qtd(_int(_secadoras), 'secadora')}', _passoMaquinas(), 2),
               passo('Regras', modelo?.nome, _passoRegras(modelos, modelo), 3),
               passo('Síndico', _sindicoEmail.text.trim().isEmpty ? 'Sem convite agora' : _sindicoEmail.text.trim(), _passoSindico(), 4),
               passo('Conferir e criar', null, _passoResumo(aptos, modelo), 5),
@@ -207,21 +208,22 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
             }
           }),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         TextField(
           controller: _curto,
           decoration: const InputDecoration(labelText: 'Nome curto', helperText: 'Aparece como "Lavanderia do Aurora".'),
           onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         TextField(
           controller: _codigo,
           decoration: const InputDecoration(labelText: 'Código', prefixText: '/c/', helperText: 'Vai no link e é digitado pelos moradores. Não muda depois.'),
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[a-z0-9-]'))],
           onChanged: (_) => setState(() => _codigoEditado = true),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         DropdownButtonFormField<int>(
+          isExpanded: true,
           initialValue: _fuso,
           decoration: const InputDecoration(labelText: 'Fuso horário'),
           items: const [
@@ -234,8 +236,9 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
         ),
       ]);
 
-  Widget _numero(TextEditingController c, String rotulo, {double largura = 120}) => SizedBox(
-        width: largura,
+  Widget _numero(TextEditingController c, String rotulo, {double largura = 124}) => SizedBox(
+        // Com a letra do aparelho grande, o rótulo não cabia na caixa.
+        width: largura * (MediaQuery.textScalerOf(context).scale(16) / 16).clamp(1, 2),
         child: TextField(
           controller: c,
           keyboardType: TextInputType.number,
@@ -255,24 +258,24 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
           selected: {_porLista},
           onSelectionChanged: (s) => setState(() => _porLista = s.first),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: Medidas.espacoM),
         if (!_porLista) ...[
           TextField(
             controller: _blocos,
             decoration: const InputDecoration(labelText: 'Blocos (opcional)', hintText: 'A, B', helperText: 'Em branco = prédio sem blocos.'),
             onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: Medidas.espacoM),
           Wrap(spacing: 12, runSpacing: 12, children: [
             _numero(_andarDe, 'Do andar'),
             _numero(_andarAte, 'Até o andar'),
             _numero(_finalDe, 'Do final'),
             _numero(_finalAte, 'Até o final'),
           ]),
-          const SizedBox(height: 12),
+          const SizedBox(height: Medidas.espacoM),
           TextField(
             controller: _naoExistem,
-            decoration: const InputDecoration(labelText: 'Apartamentos que não existem (opcional)', hintText: '104, A-801'),
+            decoration: const InputDecoration(labelText: 'Não existem (opcional)', hintText: '104, A-801'),
             onChanged: (_) => setState(() {}),
           ),
         ] else
@@ -283,11 +286,11 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
             decoration: const InputDecoration(labelText: 'Um apartamento por linha', hintText: 'A-101\nA-102\nCasa 7', alignLabelWithHint: true),
             onChanged: (_) => setState(() {}),
           ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         Text(
           aptos.isEmpty
               ? 'Nenhum apartamento ainda.'
-              : '${aptos.length} apartamentos: ${aptos.take(6).map((a) => a.rotulo).join(', ')}${aptos.length > 6 ? ' … ${aptos.last.rotulo}' : ''}',
+              : '${qtd(aptos.length, 'apartamento')}: ${aptos.take(6).map((a) => a.rotulo).join(', ')}${aptos.length > 6 ? ' … ${aptos.last.rotulo}' : ''}',
           style: TextStyle(fontWeight: FontWeight.w800, color: aptos.isEmpty ? Cores.problema : Cores.marca),
         ),
       ]);
@@ -296,11 +299,11 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
         Wrap(spacing: 12, runSpacing: 12, children: [
           _numero(_lavadoras, 'Lavadoras'),
           _numero(_secadoras, 'Secadoras'),
-          _numero(_cicloLav, 'Ciclo lavadora (min)', largura: 170),
-          _numero(_cicloSec, 'Ciclo secadora (min)', largura: 170),
+          _numero(_cicloLav, 'Ciclo lavadora (min)', largura: 190),
+          _numero(_cicloSec, 'Ciclo secadora (min)', largura: 190),
         ]),
-        const SizedBox(height: 8),
-        const Text('O síndico renomeia as máquinas e ajusta os ciclos depois.', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
+        const SizedBox(height: Medidas.espacoP),
+        const Text('Dá para renomear as máquinas e ajustar os ciclos depois, na área do síndico.', style: TextStyle(color: Cores.textoSuave, fontSize: 13)),
       ]);
 
   Widget _passoRegras(List<ModeloRegras> modelos, ModeloRegras? escolhido) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -313,8 +316,8 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
                 value: m.id,
                 contentPadding: EdgeInsets.zero,
                 title: Text(m.nome, style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: Text(
-                  '${m.descricao}\n${m.config.lavagensSemana} lavagens/semana · ${m.config.lavagensDia}/dia · tolerância ${m.config.toleranciaMin} min · até ${m.config.futurasMax} reservas futuras',
+                subtitle: TextoPartes(
+                  '${m.descricao}\n${qtd(m.config.lavagensSemana, 'lavagem', 'lavagens')}/semana · ${m.config.lavagensDia}/dia · tolerância ${m.config.toleranciaMin} min · até ${qtd(m.config.futurasMax, 'reserva futura', 'reservas futuras')}',
                 ),
                 isThreeLine: true,
               ),
@@ -324,17 +327,17 @@ class _NovoCondominioTelaState extends ConsumerState<NovoCondominioTela> {
       ]);
 
   Widget _passoSindico() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('Com e-mail, o convite sai pronto para mandar pelo WhatsApp. Pode deixar para depois.', style: TextStyle(color: Cores.textoSuave)),
-        const SizedBox(height: 12),
+        const TextoPartes('Com e-mail, o convite sai pronto para mandar pelo WhatsApp. Pode deixar para depois.', style: TextStyle(color: Cores.textoSuave)),
+        const SizedBox(height: Medidas.espacoM),
         TextField(controller: _sindicoNome, decoration: const InputDecoration(labelText: 'Nome do síndico'), onChanged: (_) => setState(() {})),
-        const SizedBox(height: 12),
+        const SizedBox(height: Medidas.espacoM),
         TextField(controller: _sindicoEmail, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'E-mail do síndico'), onChanged: (_) => setState(() {})),
       ]);
 
   Widget _passoResumo(List<Apartamento> aptos, ModeloRegras? modelo) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         LinhaInfo(Icons.apartment_rounded, '${_nome.text.trim()} (${_curto.text.trim()}) · /c/${_codigo.text.trim()}'),
-        LinhaInfo(Icons.door_front_door_rounded, '${aptos.length} apartamentos'),
-        LinhaInfo(Icons.local_laundry_service_rounded, '${_int(_lavadoras)} lavadoras e ${_int(_secadoras)} secadoras'),
+        LinhaInfo(Icons.door_front_door_rounded, qtd(aptos.length, 'apartamento')),
+        LinhaInfo(Icons.local_laundry_service_rounded, '${qtd(_int(_lavadoras), 'lavadora')} e ${qtd(_int(_secadoras), 'secadora')}'),
         LinhaInfo(Icons.rule_rounded, 'Regras: ${modelo?.nome ?? 'Padrão CicloCerto'}'),
         LinhaInfo(Icons.mail_rounded, _sindicoEmail.text.trim().isEmpty ? 'Sem convite de síndico agora' : 'Convite para ${_sindicoNome.text.trim()} <${_sindicoEmail.text.trim()}>'),
       ]);

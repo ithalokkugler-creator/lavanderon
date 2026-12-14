@@ -71,16 +71,20 @@ class LogoCicloCerto extends StatelessWidget {
   Widget build(BuildContext context) {
     final cor = claro ? Colors.white : Cores.marca;
     final estilo = GoogleFonts.nunito(fontSize: altura, fontWeight: FontWeight.w900, color: cor, height: 1, letterSpacing: -0.5);
-    final palavra = Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Text('CicloCert', style: estilo),
-        Padding(
-          padding: EdgeInsets.only(left: altura * 0.04),
-          child: PortaLogo(tamanho: altura * 0.86, claro: claro),
-        ),
-      ],
+    // É a marca, não texto: a letra grande do aparelho não a estica.
+    final palavra = MediaQuery.withNoTextScaling(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Quem usa leitor de tela ouve o nome inteiro, e não "CicloCert".
+          Text('CicloCert', semanticsLabel: 'CicloCerto', style: estilo),
+          Padding(
+            padding: EdgeInsets.only(left: altura * 0.04),
+            child: PortaLogo(tamanho: altura * 0.86, claro: claro),
+          ),
+        ],
+      ),
     );
     if (assinatura == null || assinatura!.isEmpty) return palavra;
     return Column(
@@ -91,7 +95,7 @@ class LogoCicloCerto extends StatelessWidget {
         const SizedBox(height: 4),
         Text(assinatura!,
             style: GoogleFonts.nunito(
-                fontSize: altura * 0.42, fontWeight: FontWeight.w700, color: claro ? Colors.white70 : Cores.textoSuave)),
+                fontSize: altura * 0.42, fontWeight: FontWeight.w700, color: claro ? Cores.claroSuave : Cores.textoSuave)),
       ],
     );
   }

@@ -150,9 +150,9 @@ async function montar() {
 async function main() {
   await montar();
   let seqA = 0;
-  const proxima = (quem, tipo, { autor = quem, epoca = 'ea', pular = 0 } = {}) => {
+  const proxima = (quem, tipo, { autor = quem, epoca = 'ea', pular = 0, extra = {} } = {}) => {
     const n = seqA + 1 + pular;
-    return commit(quem, [atualizar('nuvem/a', { seq: n }), acao('a', epoca, n, tipo, autor)]);
+    return commit(quem, [atualizar('nuvem/a', { seq: n }), acao('a', epoca, n, tipo, autor, extra)]);
   };
 
   console.log('\nCriar o condomínio A');
@@ -305,13 +305,82 @@ async function main() {
   await nega('suporte grava tarefa em massa', gravar('suporteB', 'plataforma/geral/tarefas/t2', { andamento: 'concluida' }));
   await nega('síndica lê os modelos', listar('sind', 'plataforma/geral/modelos'));
 
+  console.log('\nAções novas (versão 1.1)');
+  // [ação, quem pode, quem não pode]. "chefe" tem estrutura.editar; a síndica
+  // comum não. Todas são negadas a um aparelho de morador.
+  for (const [tipo, quemPode, quemNao] of [
+    ['responderSugestao', 'sind', 'zel'],
+    ['programarFechamento', 'sind', 'zel'],
+    ['cancelarFechamento', 'sind', 'zel'],
+    ['darBaixaRoupa', 'zel', 'ex'],
+    ['adicionarMaquina', 'chefe', 'sind'],
+    ['renomearMaquina', 'chefe', 'sind'],
+    ['desativarMaquina', 'chefe', 'sind'],
+    ['reativarMaquina', 'chefe', 'sind'],
+  ]) {
+    await nega(`aparelho: ${tipo}`, proxima('cel1', tipo));
+    await nega(`${quemNao}: ${tipo}`, proxima(quemNao, tipo));
+    await permite(`${quemPode}: ${tipo}`, proxima(quemPode, tipo)); seqA++;
+  }
+  await permite('dono da plataforma cadastra máquina', proxima('dono', 'adicionarMaquina')); seqA++;
+  for (const tipo of ['marcarAvisosLidos', 'marcarNoticiaLida', 'responderAvisoConduta', 'votarSugestao']) {
+    await permite(`aparelho: ${tipo}`, proxima('cel1', tipo)); seqA++;
+  }
+  await nega('aparelho sem sessão marca avisos', proxima('celB', 'marcarAvisosLidos'));
+  await nega('aparelho manda ação que não existe', proxima('cel1', 'acaoInventada'));
+  await nega('equipe manda ação que não existe', proxima('chefe', 'acaoInventada'));
+
+  console.log('\nTentativas de abuso');
+  const reserva = { quem: 'm302-1', inicio: 1, tipo: 'lavadora', maquinaId: null, origem: 'app', duracaoMin: 45, programa: 'Normal' };
+  const com = (dados, extra = {}) => proxima('cel1', 'reservar', { extra: { dados: { ...reserva, ...dados }, ...extra } });
+  await permite('aparelho: reserva completa', com({})); seqA++;
+  await permite('tablet: reserva completa', com({ origem: 'tablet' })); seqA++;
+  await permite('app 1.1: a versão das regras vai nos dados', com({ regras: 3 })); seqA++;
+  await permite('app 1.0: comunicado lido sem dizer quem leu', proxima('cel1', 'marcarNoticiaLida', { extra: { dados: { id: 'n1' } } })); seqA++;
+  await permite('app 1.0: resposta ao aviso sem dizer quem', proxima('cel1', 'responderAvisoConduta', { extra: { dados: { id: 'o1', texto: 'Foi sem querer.' } } })); seqA++;
+  await nega('aparelho manda a versão das regras como texto', com({ regras: 'x' }));
+  await nega('aparelho reserva "pelo síndico" (passaria pela suspensão)', com({ origem: 'sindico' }));
+  await nega('aparelho manda campo que o app não usa', com({ lixo: 'x' }));
+  await nega('aparelho manda campo extra no documento', com({}, { lixo: 'x' }));
+  await nega('aparelho manda dados que não são um mapa', com({}, { dados: 'x' }));
+  await nega('aparelho manda texto gigante', proxima('cel1', 'relatarProblemaLavanderia', { extra: {
+    dados: { quem: 'm302-1', categoria: 'Luz', urgente: false, descricao: 'x'.repeat(20000) } } }));
+  await nega('aparelho manda número no lugar de texto', proxima('cel1', 'criarSugestao', { extra: {
+    dados: { quem: 'm302-1', titulo: 5, descricao: 'x', categoria: 'App' } } }));
+  await nega('identificação do aparelho gigante', com({}, { cliente: 'x'.repeat(5000) }));
+  await nega('número da ação como texto', commit('cel1', [atualizar('nuvem/a', { seq: seqA + 1 }),
+    acao('a', 'ea', seqA + 1, 'reservar', 'cel1', { seq: String(seqA + 1) })]));
+  const horaFalsa = (t) => commit('cel1', [atualizar('nuvem/a', { seq: seqA + 1 }), criar(`nuvem/a/epocas/ea/acoes/${id9(seqA + 1)}`,
+    { seq: seqA + 1, tipo: 'reservar', dados: reserva, cliente: 'teste', autor: 'cel1', ...(t ? { t } : {}) })]);
+  await nega('hora da ação no passado', horaFalsa(new Date(Date.now() - 3600000)));
+  await nega('hora da ação no futuro', horaFalsa(new Date(Date.now() + 3600000)));
+  await nega('ação sem hora', horaFalsa(null));
+  const ultima = `nuvem/a/epocas/ea/acoes/${id9(seqA)}`;
+  await nega('aparelho altera uma ação já gravada', gravar('cel1', ultima, { seq: seqA, tipo: 'cancelar' }));
+  await nega('síndica altera uma ação já gravada', gravar('sind', ultima, { seq: seqA, tipo: 'cancelar' }));
+  await nega('aparelho apaga uma ação', http('DELETE', `${base}/${ultima}`, 'cel1'));
+  await nega('dono apaga uma ação', http('DELETE', `${base}/${ultima}`, 'dono'));
+  await nega('aparelho apaga a fila', http('DELETE', `${base}/nuvem/a`, 'cel1'));
+  await nega('aparelho volta o contador', commit('cel1', [atualizar('nuvem/a', { seq: 1 })]));
+  await nega('duas ações com o mesmo número', commit('cel1', [atualizar('nuvem/a', { seq: seqA }), acao('a', 'ea', seqA, 'reservar', 'cel1')]));
+  await nega('aparelho muda o cadastro do condomínio', gravar('cel1', 'condominios/a', { nome: 'Invadido' }));
+  await nega('aparelho se faz da equipe', gravar('cel1', 'condominios/a/membros/cel1', { ativo: true, papel: 'sindico', nome: 'X', permissoes: todas }));
+  await nega('síndica lê a sessão de um aparelho', ler('sind', 'condominios/a/sessoes/cel1'));
+  await nega('zelador fecha a lavanderia', proxima('zel', 'fecharLavanderia'));
+
   console.log('\nFotos da fila');
   const foto = (quem, n) => gravar(quem, `nuvem/a/epocas/ea/fotos/${id9(n)}`, { seq: n, hash: 'x', partes: 1 });
   await nega('aparelho grava foto', foto('cel1', 5));
   await permite('síndica grava foto', foto('sind', 5));
   await nega('síndica altera foto já gravada', foto('sind', 5));
+  // O app põe a versão das regras no id, para uma versão não travar a outra.
+  const fotoV = (quem, regras) => gravar(quem, `nuvem/a/epocas/ea/fotos/${id9(5)}-r${regras}`, { seq: 5, hash: 'x', partes: 1, regras });
+  await permite('síndica grava a foto da mesma ação com regras novas', fotoV('sind', 3));
+  await nega('aparelho grava foto com versão das regras', fotoV('cel1', 4));
   await permite('aparelho lê fotos', listar('cel1', 'nuvem/a/epocas/ea/fotos'));
   await permite('síndica grava parte da foto', gravar('sind', `nuvem/a/epocas/ea/fotos/${id9(6)}/partes/1`, { dados: 'x' }));
+  await nega('síndica grava foto de uma ação que ainda não existe', foto('sind', seqA + 100));
+  await nega('foto com número diferente do nome', gravar('sind', `nuvem/a/epocas/ea/fotos/${id9(7)}`, { seq: 8, hash: 'x', partes: 1 }));
   await nega('aparelho de B... sem sessão lê fotos de A', listar('celB', 'nuvem/a/epocas/ea/fotos'));
 
   console.log('\nComeçar do zero (nova época)');

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:collection/collection.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -12,16 +15,28 @@ import '../../fluxos/relatar_paginas.dart';
 import '../../tema/tema.dart';
 import '../../util/fmt.dart';
 import '../../widgets/base.dart';
+import '../../widgets/faixa_estado.dart';
 import '../../widgets/logo.dart';
 import '../../widgets/maquina_widgets.dart';
+import '../../widgets/mensagens.dart';
 import '../../widgets/reserva_widgets.dart';
 import '../../widgets/roupa_widgets.dart';
 import '../morador/conteudo_telas.dart';
 import '../morador/maquina_tela.dart';
 import '../morador/reservar_tela.dart';
 import 'identificacao_tablet.dart';
+import 'saida_tablet.dart';
 
+/// Sem toque nem digitação por este tempo, a sessão de quem se identificou
+/// termina.
 const _timeout = Duration(seconds: 60);
+
+/// Sem ninguém identificado, uma tela esquecida aberta volta ao painel.
+const _voltarAoPainel = Duration(seconds: 75);
+
+/// Margem das telas do tablet: menor que a do computador, porque aqui cada
+/// linha a mais é uma máquina que não aparece.
+const _margem = 20.0;
 
 /// Modo quiosque (seção 7): painel ao vivo + ações em nome de quem se identificar.
 class TabletTela extends ConsumerStatefulWidget {
@@ -33,37 +48,81 @@ class TabletTela extends ConsumerStatefulWidget {
 class _TabletTelaState extends ConsumerState<TabletTela> {
   final _nav = GlobalKey<NavigatorState>();
   Timer? _timer;
-  DateTime _ultimoToque = DateTime.now();
-  int _restante = _timeout.inSeconds;
+
+  /// Segundos parado. Conta por tiques (e não pela hora) para não depender
+  /// do relógio do aparelho.
+  int _parado = 0;
+  String? _digitado;
+
+  int get _restante => _timeout.inSeconds - _parado;
 
   @override
   void initState() {
     super.initState();
+    // Toques e teclas do aplicativo inteiro: janelas, folhas e menus abrem
+    // fora desta tela e também contam como uso.
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_ponteiro);
+    HardwareKeyboard.instance.addHandler(_tecla);
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _verificar());
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_ponteiro);
+    HardwareKeyboard.instance.removeHandler(_tecla);
     super.dispose();
   }
 
-  void _toque() => _ultimoToque = DateTime.now();
+  void _ponteiro(PointerEvent e) {
+    if (e is PointerDownEvent || e is PointerMoveEvent || e is PointerSignalEvent) _toque();
+  }
+
+  bool _tecla(KeyEvent e) {
+    _toque();
+    return false;
+  }
+
+  void _toque() => _parado = 0;
+
+  /// O teclado da tela não gera eventos de tecla: olha se o texto do campo
+  /// em uso mudou.
+  void _conferirDigitacao() {
+    final campo = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
+    final texto = campo?.textEditingValue.text;
+    if (texto != null && texto != _digitado) _toque();
+    _digitado = texto;
+  }
 
   void _verificar() {
-    if (ref.read(sessaoProvider).moradorTablet == null) return;
-    final r = _timeout.inSeconds - DateTime.now().difference(_ultimoToque).inSeconds;
-    if (r <= 0) {
-      _encerrar(motivo: 'Sessão encerrada por inatividade.');
-    } else if (r != _restante) {
-      setState(() => _restante = r);
+    _parado++;
+    _conferirDigitacao();
+    if (ref.read(sessaoProvider).moradorTablet == null) {
+      if (_parado >= _voltarAoPainel.inSeconds) {
+        _fecharTudo();
+        _toque();
+      }
+      return;
+    }
+    if (_restante <= 0) {
+      _encerrar(motivo: 'Sessão encerrada por falta de uso.');
+    } else {
+      setState(() {});
     }
   }
 
-  void _encerrar({String? motivo}) {
-    ref.read(sessaoProvider.notifier).encerrarTablet();
+  /// Fecha o que estiver aberto: diálogos, folhas e menus ficam no navegador
+  /// principal; as páginas do tablet, no de dentro.
+  void _fecharTudo() {
+    Navigator.of(context, rootNavigator: true).popUntil((r) => r is! PopupRoute);
     _nav.currentState?.popUntil((r) => r.isFirst);
-    setState(() => _restante = _timeout.inSeconds);
+  }
+
+  void _encerrar({String? motivo}) {
+    // Primeiro a sessão: o que fechar depois já não encontra ninguém.
+    ref.read(sessaoProvider.notifier).encerrarTablet();
+    _fecharTudo();
+    setState(_toque);
     if (motivo != null && mounted) mostrarSucesso(_nav.currentContext ?? context, motivo);
   }
 
@@ -71,42 +130,53 @@ class _TabletTelaState extends ConsumerState<TabletTela> {
   Future<ContextoAcao?> _identificar() async {
     final atual = ref.read(contextoAcaoProvider);
     if (atual != null) return atual;
-    final ctxNav = _nav.currentContext!;
-    final m = await mostrarIdentificacaoTablet(ctxNav);
-    if (m == null) return null;
+    final m = await mostrarIdentificacaoTablet(_nav.currentContext!);
+    if (m == null || !mounted) return null;
     ref.read(sessaoProvider.notifier).identificarNoTablet(m);
-    _toque();
-    setState(() => _restante = _timeout.inSeconds);
+    setState(_toque);
     return ref.read(contextoAcaoProvider);
   }
 
   void _aposAcao(bool ok) {
-    if (!ok || !mounted) return;
+    final quem = ref.read(sessaoProvider).moradorTablet?.id;
+    if (!ok || !mounted || quem == null) return;
     Future.delayed(const Duration(seconds: 6), () {
-      if (mounted && ref.read(sessaoProvider).moradorTablet != null && DateTime.now().difference(_ultimoToque).inSeconds >= 5) {
+      // Só encerra se ninguém mexeu e ainda é a mesma pessoa.
+      if (mounted && ref.read(sessaoProvider).moradorTablet?.id == quem && _parado >= 5) {
         _encerrar(motivo: 'Pronto! Sessão encerrada.');
       }
     });
+  }
+
+  Future<void> _sairDoModo() async {
+    if (!await confirmarSaidaTablet(context, ref) || !mounted) return;
+    ref.read(sessaoProvider.notifier).sair();
+    context.go('/entrar');
   }
 
   @override
   Widget build(BuildContext context) {
     final sessao = ref.watch(sessaoProvider);
     final quem = sessao.moradorTablet;
-    return Listener(
-      onPointerDown: (_) => _toque(),
-      child: Scaffold(
-        backgroundColor: Cores.fundo,
-        body: SafeArea(
+    return Scaffold(
+      backgroundColor: Cores.fundo,
+      body: ComFaixaEstado(
+        fechavel: false,
+        mensagens: false,
+        child: SafeArea(
           child: Column(children: [
-            _BarraTopo(onSairModo: () {
-              ref.read(sessaoProvider.notifier).sair();
-              context.go('/entrar');
-            }),
-            if (quem != null) _BarraSessao(morador: quem, restante: _restante, onTrocar: () async {
-              _encerrar();
-              await _identificar();
-            }, onSair: () => _encerrar()),
+            _BarraTopo(onSairModo: _sairDoModo),
+            if (quem != null)
+              _BarraSessao(
+                morador: quem,
+                restante: _restante,
+                onContinuar: () => setState(_toque),
+                onTrocar: () async {
+                  _encerrar();
+                  await _identificar();
+                },
+                onSair: () => _encerrar(),
+              ),
             Expanded(
               child: Navigator(
                 key: _nav,
@@ -125,21 +195,31 @@ class _BarraTopo extends ConsumerWidget {
   final VoidCallback onSairModo;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     final fech = ref.watch(fechamentoProvider).value;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 14, 16, 14),
+    final baixa = Medidas.baixa(context);
+    final estreita = MediaQuery.sizeOf(context).width < 480;
+    // Altura fixa (os cartões são medidos a partir dela): a letra do aparelho
+    // só cresce aqui até onde cabe.
+    return MediaQuery.withClampedTextScaling(maxScaleFactor: 1.2, child: Container(
+      height: baixa ? 52 : 64,
+      padding: const EdgeInsets.only(left: _margem, right: 4),
       decoration: const BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: Cores.borda))),
       child: Row(children: [
-        const LogoCicloCerto(altura: 26),
-        const SizedBox(width: 18),
-        Selo(cor: fech == null ? Cores.livre : Cores.indisponivel, forte: true, icone: fech == null ? Icons.lock_open_rounded : Icons.lock_rounded, texto: fech == null ? 'ABERTA 24 h' : 'FECHADA'),
-        const Spacer(),
-        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(Fmt.hora(agora), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, height: 1)),
-          Text(Fmt.dataLonga(agora), style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700, fontSize: 12.5)),
+        Expanded(
+          child: FaixaMensagem(
+            noLugarDe: Row(children: [
+              LogoCicloCerto(altura: estreita ? 17 : 26),
+              SizedBox(width: estreita ? 6 : Medidas.espaco),
+              Flexible(child: Selo(cor: fech == null ? Cores.livre : Cores.indisponivel, forte: true, icone: fech == null ? Icons.lock_open_rounded : Icons.lock_rounded, texto: fech == null ? 'ABERTA' : 'FECHADA')),
+            ]),
+          ),
+        ),
+        SizedBox(width: estreita ? 6 : Medidas.espaco),
+        Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(Fmt.hora(agora), style: TextStyle(fontSize: baixa || estreita ? 24 : 32, fontWeight: FontWeight.w900, height: 1.05, fontFeatures: const [FontFeature.tabularFigures()])),
+          Text(estreita ? Fmt.dataCurta(agora) : Fmt.dataLonga(agora), style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w700, fontSize: 13, height: 1.2)),
         ]),
-        const SizedBox(width: 8),
         PopupMenuButton<int>(
           tooltip: 'Opções do tablet',
           icon: const Icon(Icons.more_vert_rounded),
@@ -147,37 +227,49 @@ class _BarraTopo extends ConsumerWidget {
           onSelected: (_) => onSairModo(),
         ),
       ]),
-    );
+    ));
   }
 }
 
 class _BarraSessao extends StatelessWidget {
-  const _BarraSessao({required this.morador, required this.restante, required this.onTrocar, required this.onSair});
+  const _BarraSessao({required this.morador, required this.restante, required this.onContinuar, required this.onTrocar, required this.onSair});
   final Morador morador;
   final int restante;
-  final VoidCallback onTrocar, onSair;
+  final VoidCallback onContinuar, onTrocar, onSair;
   @override
   Widget build(BuildContext context) {
     final alerta = restante <= 10;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       color: alerta ? Cores.reservada : Cores.marca,
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: _margem, vertical: 4),
       child: Row(children: [
         const Icon(Icons.person_rounded, color: Colors.white),
         const SizedBox(width: 10),
         Expanded(
-          child: Text(alerta ? 'Ainda está aí? Saindo em $restante s' : 'Usando como: ${morador.nome} · Ap ${morador.aptoId}',
+          child: TextoPartes(alerta ? 'Ainda está aí? Saindo em $restante s' : 'Usando como: ${morador.nome} · Ap ${morador.aptoId}',
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
         ),
         SizedBox.square(
           dimension: 28,
-          child: CircularProgressIndicator(value: restante / _timeout.inSeconds, strokeWidth: 3, color: Colors.white, backgroundColor: Colors.white24),
+          child: CircularProgressIndicator(value: (restante / _timeout.inSeconds).clamp(0.0, 1.0), strokeWidth: 3, color: Colors.white, backgroundColor: Colors.white24),
         ),
-        const SizedBox(width: 14),
-        TextButton.icon(onPressed: onTrocar, style: TextButton.styleFrom(foregroundColor: Colors.white), icon: const Icon(Icons.swap_horiz_rounded), label: Text(alerta ? 'Continuar' : 'Trocar pessoa')),
+        const SizedBox(width: Medidas.espacoM),
+        if (alerta) ...[
+          FilledButton.icon(
+            onPressed: onContinuar,
+            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Cores.reservada, minimumSize: const Size(0, Medidas.alvo)),
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('Continuar'),
+          ),
+          const SizedBox(width: 6),
+        ],
+        TextButton.icon(onPressed: onTrocar, style: TextButton.styleFrom(foregroundColor: Colors.white), icon: const Icon(Icons.swap_horiz_rounded), label: const Text('Trocar pessoa')),
         const SizedBox(width: 6),
-        FilledButton.icon(onPressed: onSair, style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Cores.marca, minimumSize: const Size(0, 42)), icon: const Icon(Icons.logout_rounded), label: const Text('Sair')),
+        if (alerta)
+          TextButton.icon(onPressed: onSair, style: TextButton.styleFrom(foregroundColor: Colors.white), icon: const Icon(Icons.logout_rounded), label: const Text('Sair'))
+        else
+          FilledButton.icon(onPressed: onSair, style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Cores.marca, minimumSize: const Size(0, Medidas.alvo)), icon: const Icon(Icons.logout_rounded), label: const Text('Sair')),
       ]),
     );
   }
@@ -190,16 +282,23 @@ class _PainelTablet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     final maquinas = ref.watch(maquinasProvider).value ?? const <Maquina>[];
     final noticias = ref.watch(noticiasProvider).value ?? const <Noticia>[];
     final fech = ref.watch(fechamentoProvider).value;
+    final marcado = ref.watch(fechamentosProgramadosProvider).value?.firstOrNull;
+    final meuApto = ref.watch(contextoAcaoProvider)?.aptoId;
     final destaque = noticias.where((n) => n.fixada || n.prioridade == PrioridadeNoticia.urgente).firstOrNull;
-    final largo = MediaQuery.sizeOf(context).width >= 1000;
 
-    Future<void> acao(Future<bool> Function(ContextoAcao) f) async {
+    /// [usaMaquina]: usar, confirmar e reservar só valem com o apartamento
+    /// ativo. Relatar problema e cuidar de roupa, qualquer um pode.
+    Future<void> acao(Future<bool> Function(ContextoAcao) f, {bool usaMaquina = false}) async {
       final ctx = await identificar();
       if (ctx == null || !context.mounted) return;
+      if (usaMaquina && !ref.read(aptoAtivoProvider)) {
+        await avisarFaleComSindico(context);
+        return;
+      }
       aposAcao(await f(ctx));
     }
 
@@ -211,67 +310,99 @@ class _PainelTablet extends ConsumerWidget {
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (ctx == null) ...[
                 FilledButton.icon(onPressed: identificar, icon: const Icon(Icons.person_search_rounded), label: const Text('Identificar-se para usar ou relatar')),
-                const SizedBox(height: 14),
+                const SizedBox(height: Medidas.espacoM),
               ],
               PainelMaquina(maquina: mm, agora: ref.watch(agoraProvider).value ?? agora),
             ]);
           }),
         )));
 
-    final painel = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (fech != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: FaixaAlerta(cor: Cores.indisponivel, icone: Icons.lock_rounded, titulo: 'Lavanderia fechada', texto: fech.motivo)),
-      SecaoMaquinas(tipo: TipoMaquina.lavadora, maquinas: maquinas, agora: agora, grande: true, onTap: abrirMaquina),
-      const SizedBox(height: 16),
-      SecaoMaquinas(tipo: TipoMaquina.secadora, maquinas: maquinas, agora: agora, grande: true, onTap: abrirMaquina),
-    ]);
-
-    final lateral = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _ProximasHoras(agora: agora),
-      const SizedBox(height: 14),
-      ListaRoupasRetiradas(limite: 4, obterContexto: identificar),
-      if (destaque != null) ...[
-        const SizedBox(height: 14),
-        FaixaAlerta(cor: Cores.reservada, icone: Icons.campaign_rounded, titulo: destaque.titulo, texto: destaque.resumo),
-      ],
-    ]);
+    final avisos = [
+      if (fech != null) FaixaAlerta(cor: Cores.indisponivel, icone: Icons.lock_rounded, titulo: 'Lavanderia fechada', texto: fech.motivo),
+      if (marcado != null) FaixaAlerta(cor: Cores.indisponivel, icone: Icons.event_busy_rounded, titulo: 'Vai fechar: ${Fmt.periodo(marcado.inicio, marcado.fim, agora).toLowerCase()}', texto: marcado.motivo),
+      if (destaque != null) FaixaAlerta(cor: Cores.reservada, icone: Icons.campaign_rounded, titulo: destaque.titulo, texto: destaque.resumo, linhas: 2),
+    ];
+    Widget painel({double? altura}) => PainelMaquinas(maquinas: maquinas, agora: agora, meuApto: meuApto, altura: altura, onTap: abrirMaquina);
+    final proximas = _ProximasHoras(agora: agora);
+    final roupas = ListaRoupasRetiradas(limite: 4, obterContexto: identificar, enxuta: true);
 
     final botoes = [
-      _BotaoTablet(Icons.play_circle_fill_rounded, 'Usar máquina agora', Cores.livre, () => acao((ctx) async {
+      (Icons.play_circle_fill_rounded, 'Usar máquina agora', Cores.livre, () => acao((ctx) async {
             final m = await _escolherLivre(context, ref);
             if (m == null || !context.mounted) return false;
             return fluxoUsarAgora(context, ref, m, ctx);
+          }, usaMaquina: true)),
+      (Icons.task_alt_rounded, 'Confirmar reserva', Cores.marca, () => acao((ctx) => _confirmarMinha(context, ref, ctx), usaMaquina: true)),
+      (Icons.calendar_month_rounded, 'Reservar', Cores.reservada, () => acao((ctx) async {
+            // Voltar sem reservar não conta como "pronto".
+            return await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (c) => _PaginaTablet(titulo: 'Reservar', child: GradeReserva(grande: true, aoReservar: (_) => Navigator.of(c).pop(true))))) ?? false;
+          }, usaMaquina: true)),
+      (Icons.checkroom_rounded, 'Roupa na máquina', Cores.pronta, () => acao((ctx) async {
+            return await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const RoupaNaMaquinaPagina())) ?? false;
           })),
-      _BotaoTablet(Icons.task_alt_rounded, 'Confirmar minha reserva', Cores.marca, () => acao((ctx) => _confirmarMinha(context, ref, ctx))),
-      _BotaoTablet(Icons.calendar_month_rounded, 'Reservar', Cores.reservada, () => acao((ctx) async {
-            await Navigator.of(context).push(MaterialPageRoute(builder: (c) => _PaginaTablet(titulo: 'Reservar', child: GradeReserva(grande: true, aoReservar: (_) => Navigator.of(c).pop()))));
-            return true;
-          })),
-      _BotaoTablet(Icons.checkroom_rounded, 'Roupa na máquina', Cores.pronta, () => acao((ctx) async {
-            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RoupaNaMaquinaPagina()));
-            return true;
-          })),
-      _BotaoTablet(Icons.report_rounded, 'Relatar problema', Cores.problema, () => acao((ctx) async {
+      (Icons.report_rounded, 'Relatar problema', Cores.problema, () => acao((ctx) async {
             await abrirRelatar(context);
             return false;
           })),
-      _BotaoTablet(Icons.menu_book_rounded, 'Tutoriais e notícias', Cores.agua, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const _ConteudoTablet()))),
+      (Icons.menu_book_rounded, 'Tutoriais e notícias', Cores.aguaEscura, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const _ConteudoTablet()))),
     ];
 
     return Column(children: [
       Expanded(
-        child: ListView(padding: const EdgeInsets.all(22), children: [
-          if (largo)
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 7, child: painel), const SizedBox(width: 22), Expanded(flex: 3, child: lateral)])
-          else ...[painel, const SizedBox(height: 18), lateral],
-        ]),
+        child: LayoutBuilder(builder: (context, c) {
+          // Deitado: máquinas à esquerda, ocupando a altura toda, e o resto ao lado.
+          if (c.maxWidth >= 900) {
+            return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(_margem, Medidas.espacoM, Medidas.espaco, Medidas.espacoM),
+                  child: painel(altura: c.maxHeight - 2 * Medidas.espacoM),
+                ),
+              ),
+              SizedBox(
+                width: (c.maxWidth * 0.29).clamp(270, 380),
+                child: ListView(padding: const EdgeInsets.fromLTRB(0, Medidas.espacoM, _margem, Medidas.espacoM), children: [
+                  for (final a in avisos) Padding(padding: const EdgeInsets.only(bottom: Medidas.espacoM), child: a),
+                  proximas,
+                  const SizedBox(height: Medidas.espacoM),
+                  roupas,
+                ]),
+              ),
+            ]);
+          }
+          // Em pé: máquinas em cima, o resto embaixo em duas colunas.
+          return ListView(padding: const EdgeInsets.fromLTRB(_margem, Medidas.espacoM, _margem, Medidas.espacoM), children: [
+            if (fech != null) Padding(padding: const EdgeInsets.only(bottom: Medidas.espacoM), child: avisos.first),
+            painel(),
+            const SizedBox(height: Medidas.espaco),
+            if (c.maxWidth >= 600)
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: proximas),
+                const SizedBox(width: Medidas.espacoM),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    for (final a in avisos.skip(fech == null ? 0 : 1)) Padding(padding: const EdgeInsets.only(bottom: Medidas.espacoM), child: a),
+                    roupas,
+                  ]),
+                ),
+              ])
+            else ...[
+              for (final a in avisos.skip(fech == null ? 0 : 1)) Padding(padding: const EdgeInsets.only(bottom: Medidas.espacoM), child: a),
+              proximas,
+              const SizedBox(height: Medidas.espacoM),
+              roupas,
+            ],
+          ]);
+        }),
       ),
       Container(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+        padding: const EdgeInsets.symmetric(horizontal: _margem, vertical: 10),
         decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Cores.borda))),
         child: LayoutBuilder(builder: (context, c) {
-          final cols = c.maxWidth >= 1000 ? 6 : 3;
-          final w = (c.maxWidth - (cols - 1) * 12) / cols;
-          return Wrap(spacing: 12, runSpacing: 12, children: [for (final b in botoes) SizedBox(width: w, child: b)]);
+          final cols = c.maxWidth >= 840 ? 6 : 3;
+          return LinhasIguais(colunas: cols, espaco: 10, children: [
+            for (final (icone, texto, cor, aoTocar) in botoes) _BotaoTablet(icone, texto, cor, aoTocar, emPe: cols == 6 || c.maxWidth < 600),
+          ]);
         }),
       ),
     ]);
@@ -279,7 +410,8 @@ class _PainelTablet extends ConsumerWidget {
 
   Future<Maquina?> _escolherLivre(BuildContext context, WidgetRef ref) {
     final agora = ref.read(lavanderonRepositoryProvider).agoraAtual;
-    final livres = (ref.read(maquinasProvider).value ?? const <Maquina>[]).where((m) => m.status == StatusMaquina.disponivel && m.situacao == SituacaoMaquina.livre).sortedBy((m) => '${m.tipo.index}${m.ordem}');
+    final todas = ref.read(maquinasProvider).value ?? const <Maquina>[];
+    final livres = [for (final t in TipoMaquina.values) ...maquinasLivresAgora(todas, t)];
     return showDialog<Maquina>(
       context: context,
       builder: (c) => AlertDialog(
@@ -288,7 +420,8 @@ class _PainelTablet extends ConsumerWidget {
           width: 640,
           child: livres.isEmpty
               ? const EstadoVazio(icone: Icons.hourglass_empty_rounded, titulo: 'Nenhuma máquina livre agora')
-              : GradeMaquinas(maquinas: livres, agora: agora, grande: true, onTap: (m) => Navigator.pop(c, m)),
+              // Só a altura das opções; se forem muitas, rola.
+              : SingleChildScrollView(child: GradeMaquinas(maquinas: livres, agora: agora, grande: true, onTap: (m) => Navigator.pop(c, m))),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Voltar'))],
       ),
@@ -300,10 +433,10 @@ class _PainelTablet extends ConsumerWidget {
     final agora = repo.agoraAtual;
     final lista = await repo.reservasDoApto(ctx.aptoId).first;
     final cfg = await repo.config().first;
-    final janela = lista.where((r) => r.status == StatusReserva.agendada && r.podeConfirmar(agora, antesMin: cfg.checkinAntesMin, toleranciaMin: cfg.toleranciaMin)).toList();
+    final janela = lista.where((r) => r.status == StatusReserva.agendada && r.podeConfirmar(agora, antesMin: cfg.confirmarAntesMin, toleranciaMin: cfg.toleranciaMin)).toList();
     // Reservas futuras que podem começar agora (máquina livre): não precisa esperar o horário.
     final antecipar = <String, String>{};
-    for (final r in lista.where((r) => r.status == StatusReserva.agendada && !r.podeConfirmar(agora, antesMin: cfg.checkinAntesMin, toleranciaMin: cfg.toleranciaMin) && r.inicio.isAfter(agora))) {
+    for (final r in lista.where((r) => r.status == StatusReserva.agendada && !r.podeConfirmar(agora, antesMin: cfg.confirmarAntesMin, toleranciaMin: cfg.toleranciaMin) && r.inicio.isAfter(agora))) {
       final m = await repo.maquinaParaAntecipar(r.id);
       if (m != null) antecipar[r.id] = m;
     }
@@ -319,7 +452,7 @@ class _PainelTablet extends ConsumerWidget {
           content: SizedBox(
             width: 520,
             child: emUso.isEmpty
-                ? const Text('Nenhuma máquina do tipo da sua reserva está livre agora, e o horário ainda não começou. Tente de novo quando uma liberar, ou até 15 min depois do início.')
+                ? Text('Nenhuma máquina do tipo da sua reserva está livre agora, e o horário ainda não começou. Tente de novo quando uma liberar, ou até ${Fmt.minutos(cfg.toleranciaMin)} depois do início.')
                 : CartaoCronometro(reserva: emUso.first, agora: agora, ctx: ctx),
           ),
           actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Ok'))],
@@ -331,13 +464,37 @@ class _PainelTablet extends ConsumerWidget {
         ? janela.first
         : await showDialog<Reserva>(
             context: context,
-            builder: (c) => SimpleDialog(title: const Text('Qual reserva?'), children: [
-              for (final x in janela)
-                SimpleDialogOption(
-                  onPressed: () => Navigator.pop(c, x),
-                  child: Text('${x.maquinaNome} · ${Fmt.hora(x.inicio)}${antecipar.containsKey(x.id) ? ' · pode começar agora' : ''}'),
+            builder: (c) => AlertDialog(
+              title: const Text('Qual reserva?'),
+              content: SizedBox(
+                width: 420,
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    for (final x in janela)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: Medidas.entreCartoes),
+                        child: CartaoBase(
+                          onTap: () => Navigator.pop(c, x),
+                          padding: const EdgeInsets.all(14),
+                          child: Row(children: [
+                            IconeMaquina(x.tipo, cor: Cores.marca, tamanho: 40),
+                            const SizedBox(width: Medidas.espacoM),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(x.maquinaNome, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                                // Com o dia: a de amanhã também pode começar agora.
+                                TextoPartes('${Fmt.dia(x.inicio, agora)}, ${Fmt.hora(x.inicio)}${antecipar.containsKey(x.id) ? ' · pode começar agora' : ''}', style: const TextStyle(color: Cores.textoSuave, fontSize: 14)),
+                              ]),
+                            ),
+                            const Icon(Icons.chevron_right_rounded, color: Cores.textoSuave),
+                          ]),
+                        ),
+                      ),
+                  ]),
                 ),
-            ]),
+              ),
+              actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Voltar'))],
+            ),
           );
     if (r == null || !context.mounted) return false;
     return fluxoConfirmarUso(context, ref, r, ctx, maquinaId: antecipar[r.id]);
@@ -345,30 +502,73 @@ class _PainelTablet extends ConsumerWidget {
 }
 
 class _BotaoTablet extends StatelessWidget {
-  const _BotaoTablet(this.icone, this.texto, this.cor, this.onTap);
+  const _BotaoTablet(this.icone, this.texto, this.cor, this.onTap, {required this.emPe});
   final IconData icone;
   final String texto;
   final Color cor;
   final VoidCallback onTap;
+
+  /// Ícone em cima do texto (seis botões lado a lado).
+  final bool emPe;
   @override
-  Widget build(BuildContext context) => Material(
-        color: Cores.fundoDe(cor),
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onTap,
-          child: Container(
-            height: 84,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: cor.withValues(alpha: 0.35), width: 1.5)),
-            child: Row(children: [
-              Icon(icone, color: cor, size: 32),
-              const SizedBox(width: 12),
-              Expanded(child: Text(texto, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Color.lerp(cor, Colors.black, 0.35)))),
-            ]),
-          ),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final baixa = Medidas.baixa(context);
+    // Uma linha só: se a palavra não cabe, a letra encolhe em vez de quebrar.
+    final rotulo = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(texto, maxLines: 1, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, height: 1.2, color: Color.lerp(cor, Colors.black, 0.35))),
+    );
+    final desenho = Icon(icone, color: cor, size: baixa ? 22 : 30);
+    return CartaoBase(
+      onTap: onTap,
+      raio: Medidas.raioMedio,
+      cor: Cores.fundoDe(cor),
+      corBorda: cor.withValues(alpha: 0.4),
+      padding: EdgeInsets.symmetric(horizontal: emPe ? 8 : 14, vertical: baixa ? 5 : (emPe ? 9 : 14)),
+      child: emPe
+          ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [desenho, const SizedBox(height: 3), rotulo])
+          : Row(mainAxisAlignment: MainAxisAlignment.center, children: [desenho, const SizedBox(width: 10), Flexible(child: rotulo)]),
+    );
+  }
+}
+
+/// Lavadoras e secadoras do painel do tablet. Com [altura], as linhas de
+/// cartões dividem esse espaço e a letra cresce junto, para ler de longe; se
+/// houver mais máquinas do que cabe, ficam no tamanho normal e a tela rola.
+class PainelMaquinas extends StatelessWidget {
+  const PainelMaquinas({super.key, required this.maquinas, required this.agora, required this.onTap, this.meuApto, this.altura});
+  final List<Maquina> maquinas;
+  final DateTime agora;
+  final void Function(Maquina) onTap;
+  final String? meuApto;
+  final double? altura;
+
+  static const _entreSecoes = Medidas.espacoM;
+
+  /// Título da seção com a folga, e o espaço entre linhas de cartões.
+  static const _titulo = 35.0, _entreLinhas = 10.0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        final nLav = maquinasDoPainel(maquinas, TipoMaquina.lavadora).length, nSec = maquinasDoPainel(maquinas, TipoMaquina.secadora).length;
+        var escala = 1.0, alturaMin = 0.0;
+        if (altura != null && nLav + nSec > 0) {
+          int colunas(int n) => GradeMaquinas.colunas(context, c.maxWidth, n, grande: true);
+          int linhas(int n) => n == 0 ? 0 : (n / colunas(n)).ceil();
+          final total = linhas(nLav) + linhas(nSec), secoes = (nLav > 0 ? 1 : 0) + (nSec > 0 ? 1 : 0);
+          final livre = altura! - secoes * _titulo - (secoes - 1) * _entreSecoes - (total - secoes) * _entreLinhas;
+          final largura = c.maxWidth / [colunas(math.max(nLav, 1)), colunas(math.max(nSec, 1))].reduce(math.max);
+          // Um cartão de detalhe longo passa da média: a folga fica para ele.
+          escala = math.min((livre / total - 6) / 106, largura / 215).clamp(1.0, 1.3);
+          alturaMin = math.max(0, livre / total - 8);
+          if (alturaMin < 96) alturaMin = 0;
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (nLav > 0) SecaoMaquinas(tipo: TipoMaquina.lavadora, maquinas: maquinas, agora: agora, grande: true, escala: escala, alturaMin: alturaMin, meuApto: meuApto, onTap: onTap),
+          if (nLav > 0 && nSec > 0) const SizedBox(height: _entreSecoes),
+          if (nSec > 0) SecaoMaquinas(tipo: TipoMaquina.secadora, maquinas: maquinas, agora: agora, grande: true, escala: escala, alturaMin: alturaMin, meuApto: meuApto, onTap: onTap),
+        ]);
+      });
 }
 
 class _ProximasHoras extends ConsumerWidget {
@@ -379,20 +579,23 @@ class _ProximasHoras extends ConsumerWidget {
     final hoje = dataComo(agora, agora.year, agora.month, agora.day);
     final reservas = (ref.watch(reservasDoDiaProvider(hoje)).value ?? const <Reserva>[])
         .where((r) => r.status == StatusReserva.agendada && r.inicio.isAfter(agora))
-        .sortedBy((r) => r.inicio)
+        .sorted((a, b) {
+          final hora = a.inicio.compareTo(b.inicio);
+          return hora != 0 ? hora : compareNatural(a.maquinaNome, b.maquinaNome);
+        })
         .take(6)
         .toList();
     return CartaoBase(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Próximas horas', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
+        const SizedBox(height: Medidas.espacoP),
         if (reservas.isEmpty) const Text('Sem reservas nas próximas horas.', style: TextStyle(color: Cores.textoSuave)),
         for (final r in reservas)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(children: [
-              SizedBox(width: 54, child: Text(Fmt.hora(r.inicio), style: const TextStyle(fontWeight: FontWeight.w900))),
-              Icon(iconeTipo(r.tipo), size: 18, color: Cores.reservada),
+              SizedBox(width: 50, child: Text(Fmt.hora(r.inicio), style: const TextStyle(fontWeight: FontWeight.w900))),
+              IconeTipo(r.tipo, tamanho: 18, cor: Cores.reservada),
               const SizedBox(width: 6),
               Expanded(child: Text(r.maquinaNome, style: const TextStyle(fontWeight: FontWeight.w700))),
               Text('Ap ${r.aptoId}', style: const TextStyle(color: Cores.textoSuave, fontWeight: FontWeight.w800)),
@@ -410,7 +613,7 @@ class _PaginaTablet extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(titulo), toolbarHeight: 64),
-        body: ListView(padding: const EdgeInsets.all(22), children: [ConteudoLimitado(child: child)]),
+        body: ListView(padding: const EdgeInsets.fromLTRB(_margem, Medidas.espacoP, _margem, Medidas.fimDaLista), children: [ConteudoLimitado(child: child)]),
       );
 }
 
@@ -424,21 +627,21 @@ class _ConteudoTabletState extends ConsumerState<_ConteudoTablet> {
   String _busca = '';
   @override
   Widget build(BuildContext context) {
-    final agora = ref.watch(agoraProvider).value ?? ref.read(lavanderonRepositoryProvider).agoraAtual;
+    final agora = ref.horaDaTela();
     final noticias = ref.watch(noticiasProvider).value ?? const <Noticia>[];
     return DefaultTabController(
       length: 2,
       child: Scaffold(
         appBar: AppBar(title: const Text('Tutoriais e notícias'), bottom: const TabBar(tabs: [Tab(text: 'Tutoriais'), Tab(text: 'Notícias')])),
         body: TabBarView(children: [
-          ListView(padding: const EdgeInsets.all(22), children: [
+          ListView(padding: const EdgeInsets.all(_margem), children: [
             ListaTutoriais(
               busca: _busca,
               onBusca: (v) => setState(() => _busca = v),
               onAbrir: (t) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PaginaTablet(titulo: 'Tutorial', child: DetalheTutorial(tutorial: t)))),
             ),
           ]),
-          ListView(padding: const EdgeInsets.all(22), children: [
+          ListView(padding: const EdgeInsets.all(_margem), children: [
             for (final n in noticias)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
