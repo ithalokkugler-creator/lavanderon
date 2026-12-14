@@ -140,6 +140,10 @@ dono/suporte gravar): `plataforma.config`, `plataforma.travas`,
 `versaoRegras` subiu para 2: ao publicar, fotos e caches antigos são
 descartados e os aparelhos reprocessam a fila (normal).
 
+Na 1.1.0 `versaoRegras` subiu para 3. Mudança no resultado do motor fica atrás
+de `EstadoDemo.vale`/`valeNaAcao` (`lib/data/demo/versao_regras.dart`): só vale
+para ações gravadas por app novo, para não reescrever a história da fila.
+
 Testes: `test/fase1_test.dart` e `test/plataforma_test.dart` (112 no total).
 
 ## Na nuvem
@@ -150,7 +154,7 @@ Testes: `test/fase1_test.dart` e `test/plataforma_test.dart` (112 no total).
 | Ligação no app | `lib/app/app_nuvem.dart` | Quem entra com e-mail recebe a plataforma: dono/suporte vão para `/plataforma/painel`; o síndico ganha a tela Equipe do próprio condomínio. Aparelho de morador continua sem plataforma. |
 | Convite | `_TelaConvite` em `app_nuvem.dart` | Link `/c/{codigo}/#/convite/{token}`: a pessoa vê o convite sem precisar da chave, cria a senha (ou entra, se já tem conta) **com o e-mail do convite** e vira membro. Depois o endereço volta a `/c/{codigo}/`. |
 | Regras | `firestore.rules` | Convites (criar, cancelar, aceitar), equipe pelo síndico (`equipe.gerenciar`, sem dar o que não tem, sem mexer em si nem em quem tem mais), lista de condomínios para dono/suporte sem limite, chave trocada pela plataforma, auditoria (a equipe registra só no próprio condomínio). **1.8 feito**: saíram as regras antigas da era Functions. |
-| Conferência das regras | `scripts/verificar-regras-nuvem.cjs` | 111 conferências no emulador. |
+| Conferência das regras | `scripts/verificar-regras-nuvem.cjs` | 175 conferências no emulador. |
 
 Gravado no Firestore:
 
@@ -196,7 +200,8 @@ valores falsos (projeto `demo-…`), por isso pode ir para o Git.
 
 ## O que falta
 
-Publicado em 07/12/2026 (regras e site). O código ainda não está no Git.
+Publicado em 07/12/2026 (regras e site). Versão 1.1.0 publicada em 14/12/2026
+(regras primeiro, depois o site), com o código no Git.
 
 1. Convidar o síndico de verdade do Vision pelo app e desligar o login
    fictício (`membro --desligar`).
